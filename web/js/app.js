@@ -11,7 +11,7 @@ let cleanup = null;
 // #/ is the library, #/opening/<id> an opening, #/drill/<id> a drill.
 function route() {
   cleanup?.();
-  const [page, ...args] = location.hash.slice(2).split('/').map(decodeURIComponent);
+  const [page, ...args] = location.hash.slice(2).split('/');
   app.replaceChildren();
   app.className = pages[page] ? page : 'library';
   cleanup = (pages[page] || renderLibrary)(app, ...args) || null;

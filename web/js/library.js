@@ -1,5 +1,5 @@
 // Library page: the list of openings, with add, rename and delete.
-import { lines, parseRepertoire } from './chess.js';
+import { lines, parseRepertoire, repertoire } from './chess.js';
 import * as store from './store.js';
 import { confirmDialog, go, h, icon, openDialog } from './ui.js';
 
@@ -11,7 +11,7 @@ export function renderLibrary(root) {
     if (!openings.length) list.append(h('li.empty', {}, 'No openings yet. Add one from a PGN file.'));
   };
   const item = opening => {
-    const tree = parseRepertoire(opening.pgn);
+    const tree = repertoire(opening.pgn);
     const missing = leftOut(tree, false);
     return h('li.card', {},
       h('button.open', { onclick: () => go('opening/' + opening.id) },
@@ -52,9 +52,12 @@ function nameField(value) {
   return input;
 }
 
-// Reads a file as UTF-8, or as Windows-1252 (older Windows PGN files) when it is not valid UTF-8.
+// Reads a file as UTF-16 when it starts with a byte order mark (as Windows tools may save it), else
+// as UTF-8, or as Windows-1252 (older Windows PGN files) when it is not valid UTF-8.
 async function readText(file) {
-  const bytes = await file.arrayBuffer();
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
@@ -67,9 +70,12 @@ function addOpening(done) {
   const pgn = h('textarea', { rows: 6, placeholder: '…or paste PGN here', oninput: () => checkPgn() });
   const warning = h('p.warning');
   const error = h('p.error');
+  // The note on what can't be read waits for a pause in typing: a long PGN takes a moment to read.
+  let pause;
   const checkPgn = () => {
     error.textContent = '';
-    warning.textContent = pgn.value.trim() ? leftOut(parseRepertoire(pgn.value), true) : '';
+    clearTimeout(pause);
+    pause = setTimeout(() => { warning.textContent = pgn.value.trim() ? leftOut(parseRepertoire(pgn.value), true) : ''; }, 300);
   };
   const file = h('input', {
     type: 'file',
@@ -77,6 +83,7 @@ function addOpening(done) {
     onchange: async () => {
       const chosen = file.files[0];
       if (!chosen) return;
+      file.value = ''; // so that choosing the same file again reads it again
       pgn.value = await readText(chosen);
       name.value = chosen.name.replace(/\.[^.]*$/, '');
       name.check();
@@ -96,7 +103,7 @@ function addOpening(done) {
     h('div.actions', {}, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), h('button.primary', {}, 'Add')),
   );
   dialog.querySelector('form').addEventListener('submit', e => {
-    if (!parseRepertoire(pgn.value).children.length) {
+    if (!repertoire(pgn.value).children.length) {
       e.preventDefault();
       error.textContent = 'No moves found. Choose a PGN file or paste PGN that starts from the initial position.';
       return;

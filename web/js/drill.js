@@ -1,14 +1,14 @@
 // Drill page: runs each line from move 1; the app plays the opponent, the user plays from memory.
-import { boardMove, lines, moveNumber, movesByPosition, parseRepertoire, positionKey } from './chess.js';
+import { boardMove, lines, moveNumber, movesByPosition, positionKey, repertoire } from './chess.js';
 import * as store from './store.js';
 import { back, h, icon, makeBoard } from './ui.js';
 
 export function renderDrill(root, id) {
   const opening = store.get(id);
   if (!opening) return location.replace('#/');
-  const tree = parseRepertoire(opening.pgn);
+  const tree = repertoire(opening.pgn);
   const todo = lines(tree);
-  const repertoire = movesByPosition(tree);
+  const known = movesByPosition(tree); // position → the repertoire moves played from it
   const isMine = node => (node.ply % 2 === 1) === (opening.colour === 'white');
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -17,8 +17,8 @@ export function renderDrill(root, id) {
   const board = makeBoard(boardEl, opening.colour, onMove);
   const status = h('p.status');
   const comment = h('p.comment');
-  const showMove = h('button', { hidden: true, onclick: () => { arrow = true; board.show(node, true, arrowShape()); } }, 'Show move');
-  const panel = h('div.scroll', {}, status, comment, showMove);
+  const showMove = h('button.show-move', { hidden: true, onclick: () => { arrow = true; board.show(node, true, arrowShape()); } }, 'Show move');
+  const panel = h('div.scroll', {}, status, showMove, comment);
   root.append(h('header', {}, h('button.icon-button', { 'aria-label': 'Back', onclick: back }, icon('back')), title), boardEl, panel);
 
   let lineIndex = 0;
@@ -59,7 +59,7 @@ export function renderDrill(root, id) {
     const expected = line[step];
     const played = boardMove(node.fen, from, to);
     if (played && (played.fen === expected.fen || (expected.move[0] === from && expected.move[1] === to))) return advance(expected);
-    if (played && repertoire.get(positionKey(node.fen))?.has(played.san)) {
+    if (played && known.get(positionKey(node.fen))?.has(played.san)) {
       status.textContent = `${played.san} belongs to another of your lines. Play this line’s move.`;
     } else {
       mistake = true;

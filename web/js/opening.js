@@ -1,5 +1,5 @@
 // Opening page: board, move list with variations, comments, free exploration and Stockfish.
-import { boardMove, findChild, gameEnd, mainline, moveNumber, newNode, parseRepertoire, sanLine } from './chess.js';
+import { boardMove, findChild, gameEnd, mainline, moveNumber, newNode, repertoire, sanLine } from './chess.js';
 import * as engine from './engine.js';
 import * as store from './store.js';
 import { back, go, h, icon, makeBoard } from './ui.js';
@@ -10,7 +10,7 @@ const lastViewed = new Map(); // opening id → child indices from the start to 
 export function renderOpening(root, id) {
   const opening = store.get(id);
   if (!opening) return location.replace('#/');
-  const tree = parseRepertoire(opening.pgn);
+  const tree = repertoire(opening.pgn);
 
   // `path` is the line on show, from the start position; scratch moves (not in the PGN) end it.
   let path = [];
@@ -74,7 +74,7 @@ export function renderOpening(root, id) {
       h('button', { 'aria-label': 'Previous move', onclick: () => step(-1) }, icon('back')),
       h('button', { 'aria-label': 'Next move', onclick: () => step(1) }, icon('next')),
       h('button.primary', { onclick: () => go('drill/' + id) }, 'Train')),
-    h('div.info', {}, comment, engineLines, scratch),
+    h('div.info', {}, engineLines, comment, scratch),
     list,
   );
 
@@ -96,10 +96,9 @@ export function renderOpening(root, id) {
     // In a scratch line, the PGN move it leaves from is outlined.
     let anchor = node;
     while (anchor.scratch) anchor = anchor.parent;
-    for (const [n, el] of moveEls) {
-      el.classList.toggle('active', n === node);
-      el.classList.toggle('left-from', n === anchor && n !== node);
-    }
+    for (const el of moves.querySelectorAll('.active, .left-from')) el.classList.remove('active', 'left-from');
+    moveEls.get(node)?.classList.add('active');
+    if (anchor !== node) moveEls.get(anchor)?.classList.add('left-from');
     const scratchMoves = path.filter(n => n.scratch);
     scratch.replaceChildren(...(scratchMoves.length ? [h('span.caption', {}, 'Not in the PGN'), ...scratchMoves.map((n, i) => {
       const el = moveButton(n, i === 0, () => { index = path.indexOf(n); update(); });
@@ -122,7 +121,7 @@ export function renderOpening(root, id) {
       if (!found) return engineLines.replaceChildren(h('p.muted', {}, 'Stockfish could not start.'));
       evalFill.style.width = whiteShare(found[0]) + '%';
       engineLines.replaceChildren(...found.map(line => h('div.line', {},
-        h('span.score', {}, line.mate !== undefined ? '#' + line.mate : (line.cp > 0 ? '+' : '') + (line.cp / 100).toFixed(1)),
+        h('span.score', {}, score(line)),
         h('span.pv', {}, sanLine(node.fen, line.pv.slice(0, 10))),
         h('span.depth', {}, 'd' + line.depth))));
     });
@@ -138,6 +137,13 @@ function keepInView(box, el) {
   const outer = box.getBoundingClientRect();
   const inner = el.getBoundingClientRect();
   if (inner.top < outer.top || inner.bottom > outer.bottom) box.scrollTop += inner.top - outer.top - (outer.height - inner.height) / 2;
+}
+
+// A score in pawns ("+0.3", "0.0", never "-0.0") or as mate in N ("#-2" when Black mates).
+function score(line) {
+  if (line.mate !== undefined) return '#' + line.mate;
+  const pawns = Math.round(line.cp / 10) / 10;
+  return (pawns > 0 ? '+' : '') + pawns.toFixed(1);
 }
 
 // How much of the eval bar is White's, from the winning chances of a score.

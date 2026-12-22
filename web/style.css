@@ -92,10 +92,11 @@ textarea { padding: 12px; font: 13px/1.6 ui-monospace, monospace; resize: vertic
 /* Board: full width, unless a short screen needs room below it; then it shrinks, but not below 280px.
    Its size depends only on the screen (and Stockfish being on), so it stays put from move to move.
    --below is the room kept under the board: header 56 + controls 64 + a two-line comment 72 + two
-   rows of moves 96; with Stockfish also the eval bar 8 + three lines 88; in a drill, header 56 + 160. */
+   rows of moves 96; with Stockfish also the eval bar 8 + three lines 72; in a drill, header 56 + the
+   status 50, "Show move" 58 and a two-line comment 76. */
 .opening { --below: 288px; }
-.opening.engine { --below: 384px; }
-.drill { --below: 216px; }
+.opening.engine { --below: 368px; }
+.drill { --below: 240px; }
 .board, .eval { flex: none; align-self: center; width: min(100cqw, max(280px, 100dvh - var(--below))); }
 .board { aspect-ratio: 1; }
 cg-board { background: repeating-conic-gradient(var(--sq-dark) 0 25%, var(--sq-light) 0 50%) 0 0 / 25% 25%; }
@@ -124,9 +125,9 @@ cg-board square.check { background: radial-gradient(ellipse at center, rgba(235,
 .switch input:checked::after { transform: translateX(16px); }
 .engine-lines { margin-bottom: 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); font-size: 13px; }
 .engine-lines:empty { display: none; }
-.engine-lines:not(:empty) { min-height: 80px; }
+.engine-lines:not(:empty) { min-height: 64px; }
 .engine-lines p { margin: 0; padding: 5px 10px; }
-.line { display: flex; align-items: baseline; gap: 10px; padding: 3px 10px; white-space: nowrap; }
+.line { display: flex; align-items: baseline; gap: 10px; padding: 1px 10px; line-height: 1.4; white-space: nowrap; }
 .line + .line { border-top: 1px solid var(--line-soft); }
 .score { min-width: 3.4em; font-weight: 650; font-variant-numeric: tabular-nums; }
 .pv { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; }
@@ -145,6 +146,7 @@ cg-board square.check { background: radial-gradient(ellipse at center, rgba(235,
 
 /* Drill */
 .status { min-height: 1.5em; margin: 4px 0 10px; font-size: 17px; font-weight: 650; }
+.show-move { margin-bottom: 10px; }
 .summary { display: flex; flex-direction: column; gap: 12px; padding: 32px 8px; text-align: center; }
 .summary p { margin: 0; color: var(--muted); }
 .summary .big { color: var(--ink); font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }

@@ -25,7 +25,13 @@ export function stop() {
 function start() {
   worker = new Worker('vendor/stockfish/stockfish-19-lite-single.js');
   worker.onmessage = e => receive(String(e.data));
-  worker.onerror = () => listener?.(null);
+  // A worker that fails is dropped, so the next position starts a new one.
+  worker.onerror = () => {
+    worker.terminate();
+    worker = null;
+    searching = false;
+    listener?.(null);
+  };
   for (const cmd of ['uci', 'setoption name MultiPV value 3', 'isready']) worker.postMessage(cmd);
 }
 

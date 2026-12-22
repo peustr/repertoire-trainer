@@ -22,9 +22,8 @@ export function gameEnd(fen) {
   return pos.isCheckmate() ? 'Checkmate' : pos.isStalemate() ? 'Stalemate' : '';
 }
 
-// Plays a chessops move from a FEN and describes the result.
-function play(fen, move) {
-  const pos = position(fen);
+// Plays a chessops move on a position (changing it) and describes the result.
+function play(pos, move) {
   const side = castlingSide(pos, move);
   const to = side ? kingCastlesTo(pos.turn, side) : move.to;
   const san = makeSanAndPlay(pos, move);
@@ -37,7 +36,7 @@ export function boardMove(fen, from, to) {
   const move = { from: parseSquare(from), to: parseSquare(to) };
   if (pos.board.pawn.has(move.from) && (to[1] === '1' || to[1] === '8')) move.promotion = 'queen';
   const legal = normalizeMove(pos, move);
-  return pos.isLegal(legal) ? play(fen, legal) : null;
+  return pos.isLegal(legal) ? play(pos, legal) : null;
 }
 
 // The child of `node` that a board move reaches (also matching under-promotions by square).
@@ -49,20 +48,25 @@ const GLYPHS = { 1: '!', 2: '?', 3: '!!', 4: '??', 5: '!?', 6: '?!', 7: '□', 1
 
 const cleanComment = parts => (parts || []).map(c => c.replace(/\[%[^\]]*\]/g, '').trim()).filter(Boolean).join(' ');
 
-// A whole word that the PGN reader takes as a move (or a move with its annotations).
-const MOVE_WORD = /^(?:[NBKRQ]?[a-h]?[1-8]?[-x]?[a-h][1-8](?:=?[nbrqkNBRQK])?|[pnbrqkPNBRQK]?@[a-h][1-8]|[O0o][-–—][O0o](?:[-–—][O0o])?|Z0)[+#]?[?!]*(?:\$\d+)?$/;
+// The start of a word that the PGN reader takes as a move (it ignores what follows, such as "!?").
+const MOVE_START = /^P?(?:[NBKRQ]?[a-h]?[1-8]?[-x]?[a-h][1-8]|[pnbrqkPNBRQK]?@[a-h][1-8]|[O0o][-–—][O0o]|Z0)/;
+const STRAY = '\uE000';
 
-// Words in the move text that look like moves but that the PGN reader skips silently, such as "Nf9".
-const strayMoves = text => text.replace(/^\uFEFF/, '').replace(/\{[^}]*\}|;.*|^\s*[[%].*/gm, ' ')
-  .split(/[\s()]+/).map(word => word.replace(/^\d+\.+/, ''))
-  .filter(word => /[a-z]/i.test(word) && /\d/.test(word) && !MOVE_WORD.test(word));
+// The PGN reader misreads a word such as "Sf3" (German for Nf3) as the move in its last two letters,
+// and skips one such as "Nf9". Outside comments and headers, each such word becomes a null move,
+// which stops its line, with a comment that names the word.
+const markStrays = text => text.replace(/(\{[^}]*\}|;.*|^\s*[[%].*)|([^\s(){};]+)/gm, (all, skip, word) => {
+  if (skip) return all;
+  const [, number = '', move] = word.match(/^(\d+\.+)?(.*)$/);
+  return /[a-z]/i.test(move) && /\d/.test(move) && !MOVE_START.test(move) ? `${number} -- {${STRAY}${move}}` : all;
+});
 
 // Merges every game of the PGN that starts from the initial position into one tree. The root also
 // records what is left out: `unread` lists the moves that are illegal or unreadable (the lines
 // through them stop there), and `otherStarts` counts the games that start from another position.
 export function parseRepertoire(text) {
   const root = { fen: START, ply: 0, comment: '', children: [], parent: null, unread: [], otherStarts: 0 };
-  for (const game of parsePgn(text)) {
+  for (const game of parsePgn(markStrays(text))) {
     const start = startingPosition(game.headers);
     if (start.isErr || positionKey(makeFen(start.value.toSetup())) !== positionKey(START)) {
       root.otherStarts++;
@@ -71,18 +75,25 @@ export function parseRepertoire(text) {
     if (!root.comment) root.comment = cleanComment(game.comments);
     addMoves(root, game.moves, root.unread);
   }
-  root.unread = [...new Set([...root.unread, ...strayMoves(text)])];
+  root.unread = [...new Set(root.unread)];
   return root;
 }
 
+// Each opening's PGN is read once; the trees are never changed.
+const trees = new Map();
+export const repertoire = text => trees.get(text) || trees.set(text, parseRepertoire(text)).get(text);
+
 function addMoves(node, pgnNode, unread) {
+  if (!pgnNode.children.length) return;
+  const pos = position(node.fen);
   for (const child of pgnNode.children) {
-    const move = parseSan(position(node.fen), child.data.san);
+    const move = parseSan(pos, child.data.san);
     if (!move) {
-      unread.push(`${moveNumber(node.ply + 1, true)} ${child.data.san}`);
+      const stray = child.data.comments?.find(c => c.startsWith(STRAY));
+      unread.push(`${moveNumber(node.ply + 1, true)} ${stray ? stray.slice(1) : child.data.san}`);
       continue;
     }
-    const played = play(node.fen, move);
+    const played = play(pos.clone(), move);
     let next = node.children.find(c => c.fen === played.fen);
     if (!next) node.children.push(next = newNode(node, played));
     const comment = cleanComment([...(child.data.startingComments || []), ...(child.data.comments || [])]);
