@@ -16,6 +16,9 @@ let cleanup = null;
 let loaded = { id: null, tree: null };
 
 function route() {
+  // A dialog belongs to the page that opened it. (Android's back button closes a dialog before it
+  // leaves a page; a desktop browser's Back doesn't.)
+  document.querySelector('dialog[open]')?.close();
   cleanup?.();
   cleanup = null;
   app.replaceChildren();

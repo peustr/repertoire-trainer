@@ -400,8 +400,8 @@ textarea {
 
 .opening.engine {
   --eval-height: 8px;
-  --panel-room: 240px; /* with three engine lines, 72px */
-  --panel-least: 160px; /* with three engine lines, 64px, as the comment shrinks */
+  --panel-room: 245px; /* with three engine lines, 77px */
+  --panel-least: 165px; /* with three engine lines, 69px, as the comment shrinks */
 }
 
 .drill {
@@ -598,7 +598,11 @@ cg-board square.check {
   transform: translateX(16px);
 }
 
+/* A row for each line that Stockfish is set to show (--rows, set by opening.js), whether or not it
+   has arrived. A row fits a line of 1.4em with its padding and border, and a little to spare. */
 .engine-lines {
+  display: grid;
+  grid-template-rows: repeat(var(--rows), calc(1.4em + 4px));
   margin-bottom: 8px;
   border: 1px solid var(--line-soft);
   border-radius: 8px;
@@ -610,22 +614,18 @@ cg-board square.check {
   display: none;
 }
 
-.engine-lines:not(:empty) {
-  min-height: 64px;
-}
-
-.engine-lines p {
+.engine-lines p,
+.line {
   margin: 0;
-  padding: 5px 10px;
+  padding: 1px 10px;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
 .line {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  padding: 1px 10px;
-  line-height: 1.4;
-  white-space: nowrap;
 }
 
 .line + .line {

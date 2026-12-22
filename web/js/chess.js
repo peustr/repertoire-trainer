@@ -98,8 +98,10 @@ const cleanComment = parts =>
     .join(' ');
 
 // How a word that the PGN reader takes as a move starts (it ignores what follows, such as "!?").
+// It leaves out a P before a move, such as "Pf3": Dutch writes a knight as P, and the reader would
+// take the word as a pawn move.
 const MOVE_START =
-  /^P?(?:[NBKRQ]?[a-h]?[1-8]?[-x]?[a-h][1-8]|[pnbrqkPNBRQK]?@[a-h][1-8]|[O0o][-–—][O0o]|Z0)/;
+  /^(?:[NBKRQ]?[a-h]?[1-8]?[-x]?[a-h][1-8]|[pnbrqkPNBRQK]?@[a-h][1-8]|[O0o][-–—][O0o]|Z0)/;
 
 // Starts the comment that markUnreadableWords() adds: a private-use character, so that it can't be
 // confused with a comment in the PGN.

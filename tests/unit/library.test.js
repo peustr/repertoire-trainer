@@ -130,6 +130,19 @@ describe('adding an opening', () => {
     await expect.element(nameField()).toHaveValue('Italian');
   });
 
+  test('says so when the chosen file can’t be read, as a cloud file offline', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    vi.spyOn(Blob.prototype, 'arrayBuffer').mockRejectedValue(
+      new DOMException('The file could not be read.', 'NotReadableError'),
+    );
+
+    await choose(pgnFile('Offline.pgn'));
+
+    await expect.element(page.getByText('Could not read this file.')).toBeVisible();
+    await expect.element(nameField()).toHaveValue('');
+  });
+
   // The PGN `1. Nf3 {Réti} d5 *` as the bytes of a file saved in each text encoding.
   const RETI = '1. Nf3 {Réti} d5 *';
   const codes = [...RETI].map(char => char.charCodeAt(0));

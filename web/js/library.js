@@ -16,18 +16,7 @@ export function renderLibrary(root) {
     if (!openings.length)
       list.append(h('li.empty', {}, 'No openings yet. Add one from a PGN file.'));
   };
-  if (store.upgradeFailed) {
-    list.append(
-      h(
-        'li.empty.error',
-        {},
-        'Your openings are kept, but there isn’t enough free storage to convert them for this ' +
-          'version of the app.',
-      ),
-    );
-  } else {
-    showOpenings();
-  }
+  showOpenings();
   // A file chosen just before Android restarted the app arrives here once the page has loaded
   // (MainActivity.kt).
   window.appOpenFile = (base64, fileName) => {
@@ -40,11 +29,7 @@ export function renderLibrary(root) {
     h(
       'footer',
       {},
-      h(
-        'button.primary',
-        { onclick: () => addOpening(showOpenings), hidden: store.upgradeFailed },
-        'Add opening',
-      ),
+      h('button.primary', { onclick: () => addOpening(showOpenings) }, 'Add opening'),
     ),
   );
   return () => {
@@ -177,7 +162,12 @@ function addOpening(done, chosenFile) {
   // The file's name, without its extension, is the opening's name unless the user typed another.
   let fileName = '';
   const load = async file => {
-    pgn.value = await readText(file);
+    try {
+      pgn.value = await readText(file);
+    } catch {
+      error.textContent = 'Could not read this file.'; // such as a cloud file, while offline
+      return;
+    }
     if (!name.value.trim() || name.value === fileName) {
       name.value = fileName = file.name.replace(/\.[^.]*$/, '');
       checkName(name);

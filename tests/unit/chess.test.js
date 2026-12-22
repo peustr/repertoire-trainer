@@ -111,12 +111,16 @@ describe('parseRepertoire', () => {
     expect(nextMoves(nodeAt(tree, 'e4 e5'))).toEqual([]);
   });
 
-  test('reports non-moves, such as German piece letters, instead of misreading them', () => {
-    const tree = parseRepertoire(pgnOf('1. e4 e5 2. Sf3 Sc6 *', '1. d4 Nf9 *'));
+  test('reports non-moves, such as foreign piece letters, instead of misreading them', () => {
+    // German writes a knight as S, and Dutch as P, which English can also write before a pawn move.
+    const tree = parseRepertoire(
+      pgnOf('1. e4 e5 2. Sf3 Sc6 *', '1. d4 Nf9 *', '1. c4 e5 2. Pf3 *'),
+    );
 
-    expect(tree.unreadMoves).toEqual(['2. Sf3', '1... Nf9']);
+    expect(tree.unreadMoves).toEqual(['2. Sf3', '1... Nf9', '2. Pf3']);
     expect(nextMoves(nodeAt(tree, 'e4 e5'))).toEqual([]);
     expect(nextMoves(nodeAt(tree, 'd4'))).toEqual([]);
+    expect(nextMoves(nodeAt(tree, 'c4 e5'))).toEqual([]);
   });
 
   test('reports a null move', () => {

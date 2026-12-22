@@ -54,10 +54,10 @@ Workers and WebAssembly don't load from `file://`. It also:
 
 The page and the activity talk through two functions on `window`, set by the web app:
 
-| Function                        | Called by the activity                             | Returns                                     |
-| ------------------------------- | -------------------------------------------------- | ------------------------------------------- |
-| `appBack()`                     | on back                                            | `false` on the library, so the app closes   |
-| `appOpenFile(base64, fileName)` | with a file picked while Android restarted the app | nothing; opens the Add dialog with the file |
+- `appBack()`: the activity calls it on back. It returns `false` on the library, so the app
+  closes.
+- `appOpenFile(base64, fileName)`: the activity calls it with a file picked while Android
+  restarted the app. It opens the Add dialog with the file.
 
 ### The web app
 
@@ -82,9 +82,6 @@ Everything is in the WebView's localStorage, under three kinds of key (`store.js
   PGN, so the library shows them without reading any PGN.
 - `pgn:<id>`: an opening's PGN, as it was added. It is read only when the opening is opened.
 - `engine`: Stockfish's settings, `{ depth, lines, memory }`, once they have been changed.
-
-`store.js` also reads the older format, which kept each PGN inside its `openings` entry, and moves
-the PGNs to their own keys when the app starts.
 
 ### Stockfish
 

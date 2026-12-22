@@ -96,6 +96,16 @@ test('removes the listeners a page added, and ends Stockfish, when the page is l
   expect(stockfish.worker.terminated).toBe(true);
 });
 
+test('closes a dialog the page left open when the address changes', async () => {
+  const id = addItalian();
+  go(`#/opening/${id}`);
+  await button('Stockfish settings').click();
+
+  go('#/'); // as a desktop browser's Back does, with no back button to close the dialog first
+
+  await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+});
+
 test('the back button closes a dialog, goes back a page, and leaves the app last', async () => {
   const id = addItalian();
   go('#/'); // the library, listing it

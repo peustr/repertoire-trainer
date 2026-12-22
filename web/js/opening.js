@@ -154,15 +154,15 @@ export function renderOpening(root, opening, tree) {
     update();
   }
 
-  // Shows the node at the cursor: on the board, in the move lists, in the saved state and to
-  // Stockfish.
+  // Shows the node at the cursor: on the board, to Stockfish, in the move lists and in the saved
+  // state. Stockfish's lines and the comment come first, so that the move list is scrolled as they
+  // leave it.
   function update() {
     const node = line[cursor];
     board.show(node, { movable: true });
     comment.textContent = node.comment;
-    const lastTreeNode = markMoves(node);
-    remember(lastTreeNode);
     analyse(node);
+    remember(markMoves(node));
   }
 
   // Marks the node in the move list; in a scratch line, outlines the move where the line leaves
@@ -208,6 +208,9 @@ export function renderOpening(root, opening, tree) {
       engineLines.replaceChildren();
       return;
     }
+    // The lines' box has a row for each line from the start (style.css), so that it doesn't grow as
+    // they arrive.
+    engineLines.style.setProperty('--rows', engine.settings().lines);
     const end = gameEnd(position(node.fen));
     engineLines.replaceChildren(h('p.muted', {}, end || 'Analysing…'));
     if (end) {

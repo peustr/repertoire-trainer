@@ -1,10 +1,10 @@
 // Playing on a chessground board and reading it, in the unit tests.
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
-import { squareCentre } from '../../shared/board.js';
+import { arrows, placement, squareCentre } from '../../shared/board.js';
 import { nextFrame } from './frame.js';
 
-export { arrows, placement } from '../../shared/board.js';
+export { arrows, placement };
 
 // The first field of a FEN, to compare with placement().
 export const placementOf = fen => fen.split(' ')[0];
@@ -14,6 +14,17 @@ export const squaresMarked = (boardEl, highlight) =>
   [...boardEl.querySelectorAll(`square.${highlight}`)].map(square => square.cgKey).sort();
 
 export const isFlipped = boardEl => boardEl.classList.contains('orientation-black');
+
+// What the board shows once it has drawn the latest change, which chessground does in the next
+// frame: a node's position, and arrows as moves such as "e2e4".
+export async function expectPosition(boardEl, node) {
+  await nextFrame();
+  expect(placement(boardEl)).toBe(placementOf(node.fen));
+}
+export async function expectArrows(boardEl, moves) {
+  await nextFrame();
+  expect(arrows(boardEl)).toEqual(moves);
+}
 
 // Taps a square, once chessground has sized the board (in the frame after it makes it).
 async function tapSquare(boardEl, square) {

@@ -5,8 +5,6 @@
 //   "pgn:<id>"   an opening's PGN, as it was added
 //   "engine"     Stockfish's settings, if they were changed: { depth, lines, memory } (engine.js)
 // A write throws a DOMException named QuotaExceededError when storage is full.
-import { parseRepertoire, summarize } from './chess.js';
-
 const read = key => JSON.parse(localStorage.getItem(key));
 const write = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const pgnKey = id => 'pgn:' + id;
@@ -48,28 +46,3 @@ export function deleteOpening(id) {
 
 export const engineSettings = () => read('engine') ?? {};
 export const saveEngineSettings = settings => write('engine', settings);
-
-// The first versions of the app kept each PGN inside the "openings" list, without a summary. This
-// moves the PGNs to keys of their own. The old list is removed first, so the move needs barely more
-// room than before. If storage is still too full, everything is put back as it was, and the library
-// says so (upgradeFailed); any other error is a bug, thrown once the old list is back.
-export let upgradeFailed = false;
-
-function upgrade() {
-  const old = localStorage.getItem('openings');
-  const list = JSON.parse(old) ?? [];
-  if (!list.some(o => 'pgn' in o)) return;
-  const upgraded = list.map(({ pgn, ...o }) => ({ ...o, ...summarize(parseRepertoire(pgn)) }));
-  localStorage.removeItem('openings');
-  try {
-    for (const { id, pgn } of list) localStorage.setItem(pgnKey(id), pgn);
-    write('openings', upgraded);
-  } catch (error) {
-    for (const { id } of list) localStorage.removeItem(pgnKey(id));
-    localStorage.setItem('openings', old);
-    if (error.name !== 'QuotaExceededError') throw error;
-    upgradeFailed = true;
-  }
-}
-
-upgrade();

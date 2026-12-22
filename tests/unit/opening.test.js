@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import * as store from '../../web/js/store.js';
 import { pageState } from '../../web/js/ui.js';
-import { isFlipped, placement, placementOf, playMove } from './helpers/board.js';
+import { expectPosition, isFlipped, placement, playMove } from './helpers/board.js';
 import { freshCopy } from './helpers/modules.js';
 import { button, openingOf, showPage } from './helpers/pages.js';
 import { fakeStockfish, info } from './helpers/stockfish.js';
@@ -56,8 +56,18 @@ const tapMove = text =>
   userEvent.click(
     [...document.querySelectorAll('button.move')].find(el => el.textContent === text),
   );
-const showsPosition = (boardEl, node) =>
-  expect.poll(() => placement(boardEl)).toBe(placementOf(node.fen));
+// Whether an element is wholly in a scrolling box's view.
+function isInView(box, el) {
+  const outer = box.getBoundingClientRect();
+  const inner = el.getBoundingClientRect();
+  return inner.top >= outer.top && inner.bottom <= outer.bottom;
+}
+const moveListBox = () => document.querySelector('.opening .scroll');
+
+// Forty moves of knights going out and back: more than the move list shows at once.
+const KNIGHT_SHUFFLE =
+  Array.from({ length: 20 }, (_, i) => `${2 * i + 1}. Nf3 Nf6 ${2 * i + 2}. Ng1 Ng8`).join(' ') +
+  ' *';
 
 describe('moving through the opening', () => {
   test("lists the moves with their variations, marking annotations and the user's moves", () => {
@@ -72,26 +82,26 @@ describe('moving through the opening', () => {
     expect(comment()).toBe('Main ideas');
 
     await button('Previous move').click();
-    await showsPosition(boardEl, tree);
+    await expectPosition(boardEl, tree);
     await button('Next move').click();
     expect(activeMove()).toBe('1.e4');
     expect(comment()).toBe('King pawn');
     for (let i = 0; i < 6; i++) await button('Next move').click();
 
     expect(activeMove()).toBe('3...Bc5');
-    await showsPosition(boardEl, nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4 Bc5'));
+    await expectPosition(boardEl, nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4 Bc5'));
   });
 
   test('jumps to a tapped move, then steps along the line through it', async () => {
     const { tree, boardEl } = showOpening();
 
     await tapMove('1...c5');
-    await showsPosition(boardEl, nodeAt(tree, 'e4 c5'));
+    await expectPosition(boardEl, nodeAt(tree, 'e4 c5'));
     expect(comment()).toBe('Sicilian');
     await button('Next move').click();
 
     expect(activeMove()).toBe('2.Nf3');
-    await showsPosition(boardEl, nodeAt(tree, 'e4 c5 Nf3'));
+    await expectPosition(boardEl, nodeAt(tree, 'e4 c5 Nf3'));
   });
 
   test('follows a move played on the board into the PGN, variations included', async () => {
@@ -102,7 +112,7 @@ describe('moving through the opening', () => {
 
     expect(activeMove()).toBe('1...c5');
     expect(scratchMoves()).toEqual([]);
-    await showsPosition(boardEl, nodeAt(tree, 'e4 c5'));
+    await expectPosition(boardEl, nodeAt(tree, 'e4 c5'));
   });
 
   test('flips the board, keeping the flip in the page’s saved state', async () => {
@@ -198,7 +208,7 @@ describe('reopening', () => {
     const { tree, boardEl } = showOpening();
 
     expect(activeMove()).toBe('e5');
-    await showsPosition(boardEl, nodeAt(tree, 'e4 e5'));
+    await expectPosition(boardEl, nodeAt(tree, 'e4 e5'));
     await expect.element(stockfishSwitch()).toBeChecked();
     expect(stockfish.worker.received).toContain(`position fen ${nodeAt(tree, 'e4 e5').fen}`);
   });
@@ -209,26 +219,18 @@ describe('reopening', () => {
     const { tree, boardEl } = showOpening();
 
     expect(activeMove()).toBe('2.Nf3!');
-    await showsPosition(boardEl, nodeAt(tree, 'e4 e5 Nf3'));
+    await expectPosition(boardEl, nodeAt(tree, 'e4 e5 Nf3'));
     expect(isFlipped(boardEl)).toBe(true);
     expect(stockfish.worker.received).toContain(`position fen ${nodeAt(tree, 'e4 e5 Nf3').fen}`);
   });
 
   test('scrolls the move list, and nothing else, to show the move on the board', async () => {
-    // Forty moves of knights going out and back: more than the move list shows at once.
-    const shuffle = Array.from(
-      { length: 20 },
-      (_, i) => `${2 * i + 1}. Nf3 Nf6 ${2 * i + 2}. Ng1 Ng8`,
-    );
     history.replaceState({ at: Array(80).fill(0) }, '');
 
-    showOpening(shuffle.join(' ') + ' *');
+    showOpening(KNIGHT_SHUFFLE);
 
-    const list = document.querySelector('.opening .scroll').getBoundingClientRect();
-    const shown = document.querySelector('.moves .active').getBoundingClientRect();
-    expect(document.querySelector('.opening .scroll').scrollTop).toBeGreaterThan(0);
-    expect(shown.top).toBeGreaterThanOrEqual(list.top);
-    expect(shown.bottom).toBeLessThanOrEqual(list.bottom);
+    expect(moveListBox().scrollTop).toBeGreaterThan(0);
+    expect(isInView(moveListBox(), document.querySelector('.moves .active'))).toBe(true);
     expect(document.scrollingElement.scrollTop).toBe(0);
   });
 });
@@ -259,6 +261,39 @@ describe('Stockfish', () => {
     expect(stockfish.worker.terminated).toBe(true);
     expect(engineMessage()).toBe('');
     expect(evalBar().hidden).toBe(true);
+  });
+
+  // Stockfish's lines take as much room as the settings ask for from the moment it is on, so that
+  // the move list stays where it is, the move on the board in view.
+  test.each([1, 3, 5])('keeps the move list in place as %i lines arrive', async lines => {
+    store.saveEngineSettings({ depth: 20, lines, memory: 32 });
+    showOpening();
+    await stockfishSwitch().click();
+    const top = moveListBox().getBoundingClientRect().top;
+
+    stockfish.say(
+      ...Array.from({ length: lines }, (_, i) =>
+        info(12, { multipv: i + 1, cp: 30 - i, pv: 'e2e4 e7e5' }),
+      ),
+    );
+    await expect.poll(() => engineLines().length).toBe(lines);
+
+    expect(moveListBox().getBoundingClientRect().top).toBe(top);
+  });
+
+  test('keeps the move on the board in view when it is switched on', async () => {
+    store.saveEngineSettings({ depth: 20, lines: 5, memory: 32 });
+    showOpening(KNIGHT_SHUFFLE);
+    // The last move that the move list shows whole, at the bottom of its view.
+    const bottom = moveListBox().getBoundingClientRect().bottom;
+    const lowest = [...document.querySelectorAll('.moves .move')]
+      .filter(move => move.getBoundingClientRect().bottom <= bottom)
+      .at(-1);
+    await userEvent.click(lowest);
+
+    await stockfishSwitch().click();
+
+    expect(isInView(moveListBox(), lowest)).toBe(true);
   });
 
   test('analyses each position the board shows', async () => {

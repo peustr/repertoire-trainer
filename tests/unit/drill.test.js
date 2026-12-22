@@ -5,8 +5,7 @@
 // the app starts it on its own; after a move of the user's, the tests wait the whole pause.
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { renderDrill } from '../../web/js/drill.js';
-import { arrows, isFlipped, placement, placementOf, playMove } from './helpers/board.js';
-import { nextFrame } from './helpers/frame.js';
+import { expectArrows, expectPosition, isFlipped, playMove } from './helpers/board.js';
 import { button, openingOf, showPage } from './helpers/pages.js';
 import { nodeAt, pgnOf } from './helpers/tree.js';
 
@@ -32,15 +31,6 @@ const status = () => text('.status');
 const comment = () => text('.comment');
 const showMoveOffered = () => !document.querySelector('.show-move').hidden;
 const waitFor = ms => vi.advanceTimersByTime(ms);
-// What the board shows once it has drawn the latest change.
-async function expectPosition(boardEl, node) {
-  await nextFrame();
-  expect(placement(boardEl)).toBe(placementOf(node.fen));
-}
-async function expectArrows(boardEl, moves) {
-  await nextFrame();
-  expect(arrows(boardEl)).toEqual(moves);
-}
 
 describe('running the lines', () => {
   test('runs each line from move 1 in PGN order, the app answering the user’s moves', async () => {
