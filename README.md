@@ -69,9 +69,11 @@ names (`chessground`, `chessops/…`) to `web/vendor/` with an import map.
 holds (the board's listeners, Stockfish, timers); the router calls it before the next page. A page
 keeps its progress (the position, a drill's line) in its history entry with `savePageState()`.
 
-`chess.js` reads a PGN with chessops and merges all its games into one move tree; the comment above
-`newNode()` describes a node. A line is a path from the start to a leaf. Moves the PGN reader can't
-read, and games that start from another position, are left out and reported.
+`chess.js` reads a PGN in English notation, as Lichess, chess.com and ChessBase export it, with
+chessops, and merges all its games into one move tree; the comment above `newNode()` describes a
+node. A line is a path from the start to a leaf. Illegal moves, and games that start from another
+position, are left out and reported. Comments keep their text, without commands such as Lichess's
+arrows and clock times, and the move list shows the annotation symbols of Lichess's study editor.
 
 ### Stored data
 
@@ -148,7 +150,7 @@ browser engine of Android's WebView.
 The tests load the libraries from `web/vendor/`, so run `npm run vendor` first.
 
 ```sh
-npx playwright install --only-shell chromium   # once: the headless Chromium (about 100 MB)
+npx playwright install --only-shell chromium   # once: the headless Chromium (about 300 MB)
 npm test                   # the unit tests, then the integration tests
 npm run test:unit          # coverage/index.html then shows what the tests reach, line by line
 npm run test:integration

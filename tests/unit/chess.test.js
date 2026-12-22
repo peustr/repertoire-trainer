@@ -76,13 +76,17 @@ describe('parseRepertoire', () => {
     expect(nodeAt(tree, 'e4 e5').comment).toBe('');
   });
 
-  test('shows annotation glyphs written as symbols or numbers once each, not rare ones', () => {
-    const tree = parseRepertoire(pgnOf('1. e4! e5?! 2. Nf3 $14 Nc6 $200 *', '1. e4 $1 *'));
+  test('shows annotation glyphs written as symbols or numbers once each, not unknown ones', () => {
+    // $146 (a novelty) and $22 (zugzwang) are among Lichess's glyphs; $200 has no symbol.
+    const tree = parseRepertoire(
+      pgnOf('1. e4! e5?! 2. Nf3 $14 Nc6 $146 $22 3. Bc4 $200 *', '1. e4 $1 *'),
+    );
 
     expect(nodeAt(tree, 'e4').glyphs).toEqual(['!']);
     expect(nodeAt(tree, 'e4 e5').glyphs).toEqual(['?!']);
     expect(nodeAt(tree, 'e4 e5 Nf3').glyphs).toEqual(['⩲']);
-    expect(nodeAt(tree, 'e4 e5 Nf3 Nc6').glyphs).toEqual([]);
+    expect(nodeAt(tree, 'e4 e5 Nf3 Nc6').glyphs).toEqual(['N', '⨀']);
+    expect(nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4').glyphs).toEqual([]);
   });
 
   test("reads castling written with letters or zeros as one move, recorded as the king's", () => {
@@ -111,18 +115,6 @@ describe('parseRepertoire', () => {
     expect(nextMoves(nodeAt(tree, 'e4 e5'))).toEqual([]);
   });
 
-  test('reports non-moves, such as foreign piece letters, instead of misreading them', () => {
-    // German writes a knight as S, and Dutch as P, which English can also write before a pawn move.
-    const tree = parseRepertoire(
-      pgnOf('1. e4 e5 2. Sf3 Sc6 *', '1. d4 Nf9 *', '1. c4 e5 2. Pf3 *'),
-    );
-
-    expect(tree.unreadMoves).toEqual(['2. Sf3', '1... Nf9', '2. Pf3']);
-    expect(nextMoves(nodeAt(tree, 'e4 e5'))).toEqual([]);
-    expect(nextMoves(nodeAt(tree, 'd4'))).toEqual([]);
-    expect(nextMoves(nodeAt(tree, 'c4 e5'))).toEqual([]);
-  });
-
   test('reports a null move', () => {
     const tree = parseRepertoire('1. d4 -- 2. c4 *');
 
@@ -130,20 +122,10 @@ describe('parseRepertoire', () => {
     expect(nextMoves(nodeAt(tree, 'd4'))).toEqual([]);
   });
 
-  test('leaves words in headers, comments and escaped lines alone', () => {
-    const tree = parseRepertoire(
-      '[Event "Rd2 open"]\n% Sf3 escaped\n\n1. e4 {Sf3 is German} e5 ; Lb5 later\n2. Nf3 *',
-    );
-
-    expect(tree.unreadMoves).toEqual([]);
-    expect(lines(tree).map(movesOf)).toEqual(['e4 e5 Nf3']);
-    expect(nodeAt(tree, 'e4').comment).toBe('Sf3 is German');
-  });
-
   test('reports a move that several games cannot read once', () => {
-    const tree = parseRepertoire(pgnOf('1. e4 e5 2. Sf3 *', '1. e4 e5 2. Sf3 Nc6 *'));
+    const tree = parseRepertoire(pgnOf('1. e4 e5 2. Ke3 *', '1. e4 e5 2. Ke3 Nc6 *'));
 
-    expect(tree.unreadMoves).toEqual(['2. Sf3']);
+    expect(tree.unreadMoves).toEqual(['2. Ke3']);
   });
 
   test('leaves out and counts games that start from another position', () => {
@@ -188,7 +170,7 @@ describe('lines', () => {
 
 test('summarize counts the lines and what the PGN left out', () => {
   const tree = parseRepertoire(
-    pgnOf('1. e4 e5 (1... c5) *', '1. d4 Sf6 *') +
+    pgnOf('1. e4 e5 (1... c5) *', '1. d4 Ke7 *') +
       '\n[Event "Endgame"]\n[SetUp "1"]\n[FEN "8/8/8/4k3/8/8/8/4K3 w - - 0 1"]\n\n1. Kd1 *',
   );
 

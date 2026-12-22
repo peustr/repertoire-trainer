@@ -5,6 +5,7 @@
 //   "pgn:<id>"   an opening's PGN, as it was added
 //   "engine"     Stockfish's settings, if they were changed: { depth, lines, memory } (engine.js)
 // A write throws a DOMException named QuotaExceededError when storage is full.
+
 const read = key => JSON.parse(localStorage.getItem(key));
 const write = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const pgnKey = id => 'pgn:' + id;

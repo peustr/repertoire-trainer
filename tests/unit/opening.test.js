@@ -263,6 +263,18 @@ describe('Stockfish', () => {
     expect(evalBar().hidden).toBe(true);
   });
 
+  test('cuts a line too long for the page short, keeping its depth in view', async () => {
+    showOpening();
+    await stockfishSwitch().click();
+
+    stockfish.say(info(12, { multipv: 1, cp: 30, pv: BEST_LINE }));
+    await expect.poll(() => engineLines().length).toBe(1);
+
+    const box = document.querySelector('.engine-lines').getBoundingClientRect();
+    const depth = document.querySelector('.engine-lines .depth').getBoundingClientRect();
+    expect(depth.right).toBeLessThanOrEqual(box.right);
+  });
+
   // Stockfish's lines take as much room as the settings ask for from the moment it is on, so that
   // the move list stays where it is, the move on the board in view.
   test.each([1, 3, 5])('keeps the move list in place as %i lines arrive', async lines => {

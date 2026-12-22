@@ -18,8 +18,9 @@ const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 //   children  the moves played next, the main line first
 //   parent    the node before
 // The root is the start position, with no san, move or glyphs; its comment is the PGN's opening
-// comment. It also records what the tree leaves out: `unreadMoves` lists the moves that are illegal
-// or unreadable, and `skippedGames` counts the games that start from another position.
+// comment. It also records what the tree leaves out: `unreadMoves` lists the moves it can't play
+// (illegal ones, and null moves), and `skippedGames` counts the games that start from another
+// position.
 export const newNode = (parent, played) => ({
   ...played,
   ply: parent.ply + 1,
@@ -71,23 +72,33 @@ export const findChild = (node, played, from, to) =>
   node.children.find(child => child.fen === played.fen) ||
   node.children.find(child => child.move[0] === from && child.move[1] === to);
 
-// Symbols for the PGN's numeric annotation glyphs ($1 is "!"); the rarer ones aren't shown.
+// Symbols for the PGN's numeric annotation glyphs ($1 is "!"): the ones Lichess's study editor
+// offers (lichess-org/scalachess, format/pgn/Glyph.scala). Other glyphs aren't shown.
 const GLYPHS = {
-  1: '!',
-  2: '?',
-  3: '!!',
-  4: '??',
-  5: '!?',
-  6: '?!',
-  7: '□',
-  10: '=',
-  13: '∞',
-  14: '⩲',
-  15: '⩱',
-  16: '±',
-  17: '∓',
-  18: '+−',
-  19: '−+',
+  1: '!', // good move
+  2: '?', // mistake
+  3: '!!', // brilliant move
+  4: '??', // blunder
+  5: '!?', // interesting move
+  6: '?!', // dubious move
+  7: '□', // only move
+  10: '=', // equal position
+  13: '∞', // unclear position
+  14: '⩲', // White is slightly better
+  15: '⩱', // Black is slightly better
+  16: '±', // White is better
+  17: '∓', // Black is better
+  18: '+−', // White is winning
+  19: '−+', // Black is winning
+  22: '⨀', // zugzwang
+  32: '↑↑', // development
+  36: '↑', // initiative
+  40: '→', // attack
+  44: '=∞', // with compensation
+  132: '⇆', // counterplay
+  138: '⊕', // time trouble
+  140: '∆', // with the idea
+  146: 'N', // novelty
 };
 
 // Joins comments, leaving out commands such as Lichess's arrows ("[%cal Gc4f7]") and clock times.
@@ -96,31 +107,6 @@ const cleanComment = parts =>
     .map(part => part.replace(/\[%[^\]]*\]/g, '').trim())
     .filter(Boolean)
     .join(' ');
-
-// How a word that the PGN reader takes as a move starts (it ignores what follows, such as "!?").
-// It leaves out a P before a move, such as "Pf3": Dutch writes a knight as P, and the reader would
-// take the word as a pawn move.
-const MOVE_START =
-  /^(?:[NBKRQ]?[a-h]?[1-8]?[-x]?[a-h][1-8]|[pnbrqkPNBRQK]?@[a-h][1-8]|[O0o][-–—][O0o]|Z0)/;
-
-// Starts the comment that markUnreadableWords() adds: a private-use character, so that it can't be
-// confused with a comment in the PGN.
-const UNREADABLE = '\uE000';
-
-// The PGN reader takes the last square in a word as the move, so it misreads "Sf3" (German for
-// Nf3) as a pawn move to f3, and it skips a word such as "Nf9". To report such words instead, each
-// word with a letter and a digit that doesn't start like a move becomes a null move, which stops
-// its line, with a comment that names the word: "5. Sf3 Nc6" becomes "5. -- {\uE000Sf3} Nc6".
-// The first group of the pattern matches what is left alone: comments in braces, comments from
-// ";" to the end of the line, and header ("[") and escape ("%") lines. The second group matches
-// a word.
-const markUnreadableWords = text =>
-  text.replace(/(\{[^}]*\}|;.*|^\s*[[%].*)|([^\s(){};]+)/gm, (all, leftAlone, word) => {
-    if (leftAlone) return all;
-    const [, number = '', move] = word.match(/^(\d+\.+)?(.*)$/);
-    const unreadable = /[a-z]/i.test(move) && /\d/.test(move) && !MOVE_START.test(move);
-    return unreadable ? `${number} -- {${UNREADABLE}${move}}` : all;
-  });
 
 // Merges every game of the PGN that starts from the initial position into one tree (see newNode).
 export function parseRepertoire(text) {
@@ -135,7 +121,7 @@ export function parseRepertoire(text) {
   };
   // Each node's comments so far, so that a comment that several games share is added once.
   const commentsOf = new Map();
-  for (const game of parsePgn(markUnreadableWords(text))) {
+  for (const game of parsePgn(text)) {
     const start = startingPosition(game.headers);
     if (start.isErr || positionKey(makeFen(start.value.toSetup())) !== positionKey(START)) {
       root.skippedGames++;
@@ -155,8 +141,7 @@ function addMoves(node, pgnNode, unreadMoves, commentsOf) {
   for (const child of pgnNode.children) {
     const move = parseSan(pos, child.data.san);
     if (!move) {
-      const word = child.data.comments?.find(comment => comment.startsWith(UNREADABLE));
-      unreadMoves.push(`${moveNumber(node.ply + 1)} ${word ? word.slice(1) : child.data.san}`);
+      unreadMoves.push(`${moveNumber(node.ply + 1)} ${child.data.san}`);
       continue;
     }
     const played = play(pos.clone(), move);

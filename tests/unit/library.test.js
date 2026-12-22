@@ -173,20 +173,21 @@ describe('adding an opening', () => {
       field.dispatchEvent(new Event('input'));
     };
 
-    type('1. e4 e5 2. Sf3 *');
+    type('1. e4 e5 2. Ke3 *');
     vi.advanceTimersByTime(299);
     expect(note()).toBe('');
     vi.advanceTimersByTime(1);
-    expect(note()).toBe('1 move could not be read: 2.\u00a0Sf3. Lines through it stop before it.');
+    expect(note()).toBe('1 move could not be read: 2.\u00a0Ke3. Lines through it stop before it.');
 
-    const unreadable = ['1. Sf3', '1. Lb5', '1. Dd4', '1. Tf1', '1. Kf9', '1. O-O-O'];
+    // Eight first moves that are illegal, each in a game of its own.
+    const illegal = ['Ke2', 'Ke3', 'Qd3', 'Rh3', 'Bb5', 'O-O-O', 'Kd1', 'Nd2'];
     const endgame = '[SetUp "1"]\n[FEN "8/8/8/4k3/8/8/8/4K3 w - - 0 1"]\n\n1. Kd1 *';
-    const games = [...unreadable, '1. Ka9', '1. Kb9'].map(moves => `${moves} *`);
+    const games = illegal.map(move => `1. ${move} *`);
     type([...games, endgame, endgame].join('\n\n'));
     vi.advanceTimersByTime(300);
     expect(note()).toBe(
-      '8 moves could not be read: 1.\u00a0Sf3, 1.\u00a0Lb5, 1.\u00a0Dd4, 1.\u00a0Tf1, ' +
-        '1.\u00a0Kf9 and 3 more. Lines through them stop before them. ' +
+      '8 moves could not be read: 1.\u00a0Ke2, 1.\u00a0Ke3, 1.\u00a0Qd3, 1.\u00a0Rh3, ' +
+        '1.\u00a0Bb5 and 3 more. Lines through them stop before them. ' +
         '2 games start from another position and are left out.',
     );
 

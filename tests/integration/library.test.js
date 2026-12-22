@@ -31,9 +31,9 @@ test('adds an opening from pasted PGN', async ({ page }) => {
   await button(page, 'Add opening').click();
   await page
     .getByPlaceholder('…or paste PGN here')
-    .fill('1. e4 c5 2. Nf3 d6 (2... Nc6 3. d4) (2... Sc6) 3. d4 cxd4 *');
+    .fill('1. e4 c5 2. Nf3 d6 (2... Nc6 3. d4) (2... Ke7) 3. d4 cxd4 *');
   await expect(page.locator('dialog .warning')).toHaveText(
-    '1 move could not be read: 2...\u00a0Sc6. Lines through it stop before it.',
+    '1 move could not be read: 2...\u00a0Ke7. Lines through it stop before it.',
   );
   await page.getByRole('textbox', { name: 'Name' }).fill('Sicilian');
   await page.getByRole('radio', { name: 'Black' }).check();
