@@ -1,4 +1,5 @@
-# Builds a signed release APK on every push to main and replaces the "latest" release with it.
+# On every push to main: checks the code, builds a signed release APK, and puts it in the release
+# tagged "latest".
 name: APK
 
 on:
@@ -21,16 +22,24 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+          cache: npm
+
+      - name: Install the libraries and tools
+        run: npm ci
+
+      - name: Lint and check the formatting of the web code
+        run: npm run lint
 
       - name: Copy the libraries into web/vendor
-        run: npm ci && npm run vendor
+        run: npm run vendor
 
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
 
-      - name: Build the release APK
+      - name: Check the Kotlin code, lint the app and build the release APK
         working-directory: android
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -40,13 +49,18 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
-          ./gradlew --no-daemon assembleRelease
+          ./gradlew --no-daemon spotlessCheck lintRelease assembleRelease
 
-      - name: Replace the "latest" release
+      # The APK goes into a draft release first, so a failed upload leaves the current release as it
+      # is. Publishing the draft creates the "latest" tag at the commit the APK was built from. A draft
+      # left behind by a failed run is deleted by the next one.
+      - name: Put the APK in the "latest" release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk repertoire-trainer.apk
-          gh release delete latest --cleanup-tag --yes || true
-          gh release create latest repertoire-trainer.apk --target "$GITHUB_SHA" \
+          gh release delete next --yes || true
+          gh release create next repertoire-trainer.apk --draft --target "$GITHUB_SHA" \
             --title "Latest build" --notes "Built from $GITHUB_SHA."
+          gh release delete latest --cleanup-tag --yes || true
+          gh release edit next --tag latest --draft=false

@@ -1,0 +1,4 @@
+# Text files are stored and checked out with LF line endings, whatever the platform.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary

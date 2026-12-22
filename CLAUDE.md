@@ -1,22 +1,26 @@
 # CLAUDE.md
 
-Repertoire Trainer is a small, offline Android chess opening trainer. One Kotlin activity (`android/`) hosts a WebView that serves the web app in `web/` from the APK's assets through `WebViewAssetLoader`.
+Repertoire Trainer is a small, offline Android chess opening trainer. One Kotlin activity (`android/`) hosts a WebView that serves the web app in `web/` from the APK's assets through `WebViewAssetLoader`. README.md explains how the parts fit together.
 
 ## Scope
+
 - Library: openings (name, colour, raw PGN) kept in localStorage. Add from a .pgn file or pasted PGN (several games merge into one move tree; moves and games that can't be read are reported), rename, and delete after an in-page confirmation.
-- Opening view: board, back, forward and flip, the PGN comment for the current move, and a move list with variations and annotation symbols. Any legal move can be played to explore; moves not in the PGN form a temporary scratch line. A Stockfish toggle shows an eval bar and the top 3 lines in SAN with their depth.
+- Opening view: board, back, forward and flip, the PGN comment for the current move, and a move list with variations and annotation symbols. Any legal move can be played to explore; moves not in the PGN form a temporary scratch line. A Stockfish toggle shows an eval bar and the top lines in SAN with their depth; a settings dialog sets the search depth, the number of lines and the engine's memory.
 - Drill ("Train"): every line (start to leaf) in PGN order, each from move 1. The app plays the opponent, the user plays from memory. A wrong move snaps back with a red flash and offers "Show move". Another repertoire move is pointed out (with "Show move"), not counted as a mistake. A summary closes the drill.
-- Out of scope: spaced repetition, stats or history, accounts or sync, anything online, puzzles, sparring or playing the engine, PGN editing or export, settings, themes, sounds, "Train from here".
+- Out of scope: spaced repetition, stats or history, accounts or sync, anything online, puzzles, sparring or playing the engine, PGN editing or export, themes, sounds, "Train from here".
 
 ## Rules
+
 - Build only what is listed above. If something else seems useful, ask first; don't build it.
-- Keep it small: about 1,500 lines in total, not counting vendored libraries, lockfiles and the Gradle wrapper.
-- No linters, type checking, coverage gates or test frameworks.
+- Keep the code minimal and readable: no duplicate or dead code, clear names, and comments that explain why.
 - Plain HTML, CSS and ES modules; no bundler, framework or TypeScript.
-- Libraries are pinned in `package.json`; `npm run vendor` copies the files the app needs into `web/vendor/` (gitignored). Stockfish is the lite single-threaded build only.
+- Libraries are pinned in `package.json`; `npm run vendor` copies the files the app needs into `web/vendor/` (gitignored). Stockfish is the lite single-threaded build only: the multi-threaded builds need SharedArrayBuffer, which Android's WebView doesn't provide.
+- Prettier formats the web code and ktlint (through Spotless) the Kotlin code; ESLint lints the JavaScript. CI fails when they find anything.
 - The look is the dark palette (paper, sand, bark, ink, flame) with Inter, as in `web/style.css`.
 - Never commit the signing keystore or its passwords: CI reads them from Actions secrets.
 
 ## Commands
+
 - `npm ci && npm run vendor`, then `npm run dev` serves `web/` on http://localhost:8080.
-- `.github/workflows/apk.yml` builds a signed release APK on every push to main and replaces the `latest` release with it.
+- `npm run lint` checks the web code and `npm run format` formats it; in `android/`, `./gradlew spotlessCheck` and `./gradlew spotlessApply` do the same for Kotlin.
+- `.github/workflows/apk.yml` checks the code and builds a signed release APK on every push to main, then puts it in the `latest` release.

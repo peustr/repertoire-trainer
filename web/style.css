@@ -1,5 +1,5 @@
 /* Calm, precise and warm, in the dark variant of the palette: paper, sand, bark, ink and flame.
-   Inter throughout; mobile-first with big touch targets and a full-width board. */
+   Inter throughout; mobile-first, with big touch targets and a full-width board. */
 @font-face {
   font-family: 'Inter Variable';
   font-style: normal;
@@ -20,6 +20,7 @@
   --muted: color-mix(in srgb, var(--bark) 78%, var(--paper));
   --flame-soft: color-mix(in srgb, var(--flame) 16%, var(--paper));
   --bad: #f08a7a;
+  --wrong-flash: rgba(179, 38, 30, 0.5);
   --sq-light: #ebe5d8;
   --sq-dark: #a49d91;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
@@ -27,130 +28,724 @@
   color-scheme: dark;
 }
 
-*, *::before, *::after { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; background: var(--paper); color: var(--ink); }
-body { font: 400 15px/1.5 var(--font); font-feature-settings: 'cv11'; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; user-select: none; }
-[hidden] { display: none !important; }
-.muted { color: var(--muted); }
-.caption { font-size: 11.5px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
 
-/* In a window too short for the smallest board and what must show under it (split screen), the page scrolls. */
-#app { display: flex; flex-direction: column; height: max(100dvh, 280px + var(--least, 0px)); max-width: 520px; margin: 0 auto; overflow: hidden; container-type: inline-size; }
-header { display: flex; flex: none; align-items: center; gap: 4px; min-height: 56px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); }
-h1 { flex: 1; margin: 0 8px; overflow: hidden; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; text-overflow: ellipsis; }
-.mark { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-right: 10px; border-radius: 7px; background: var(--ink); color: var(--flame); font-size: 19px; line-height: 1; vertical-align: middle; }
-.scroll { flex: 1 1 0; overflow-y: auto; padding: 10px 12px; }
-.opening .scroll { min-height: 96px; }
-footer, .controls { display: flex; flex: none; gap: 8px; padding: 8px 12px; }
-footer { padding-bottom: 12px; border-top: 1px solid var(--line-soft); }
-footer button, .controls button { flex: 1; }
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+body {
+  font: 400 15px/1.5 var(--font);
+  font-feature-settings: 'cv11';
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.caption {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Each page is a column as tall as the window. A window too short for what must show (split
+   screen) scrolls. */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  max-width: 520px;
+  margin: 0 auto;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+
+header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+h1 {
+  flex: 1;
+  margin: 0 8px;
+  overflow: hidden;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mark {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: 10px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--flame);
+  font-size: 19px;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+}
+
+footer,
+.controls {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+footer {
+  padding-bottom: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+footer button,
+.controls button {
+  flex: 1;
+}
 
 button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px;
-  background: var(--card); box-shadow: var(--shadow-sm); color: var(--ink);
-  font: 550 15px/1 var(--font); white-space: nowrap; cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  font: 550 15px/1 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
 }
-button:active { transform: translateY(1px); }
-button:disabled { opacity: 0.5; cursor: default; transform: none; }
-button.primary { border-color: var(--flame); background: var(--flame); color: var(--paper); }
-button.danger { color: var(--bad); }
-.icon svg { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.icon-button { flex: none; width: 48px; padding: 0; border-color: transparent; background: transparent; box-shadow: none; color: var(--muted); }
+
+button:active {
+  transform: translateY(1px);
+}
+
+button.primary {
+  border-color: var(--flame);
+  background: var(--flame);
+  color: var(--paper);
+}
+
+button.danger {
+  color: var(--bad);
+}
+
+.icon svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-button {
+  flex: none;
+  width: 48px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
 
 /* Library */
-.library { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.card { display: flex; align-items: center; padding-right: 4px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); box-shadow: var(--shadow-sm); }
-.card .open { flex: 1; min-width: 0; min-height: 68px; flex-direction: column; align-items: stretch; gap: 4px; padding: 10px 14px; border: 0; background: transparent; box-shadow: none; text-align: left; }
-.name { overflow: hidden; font-size: 16px; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; }
-.meta { color: var(--muted); font-size: 13.5px; font-weight: 400; line-height: 1.35; white-space: normal; }
-.dot { display: inline-block; width: 11px; height: 11px; margin-right: 8px; border: 1px solid var(--line); border-radius: 50%; }
-.dot.white { background: var(--ink); }
-.dot.black { background: #111; }
-.empty { padding: 48px 16px; color: var(--muted); text-align: center; }
+
+.library {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: flex;
+  align-items: center;
+  padding-right: 4px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+
+.card .open {
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  min-height: 68px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+}
+
+.name {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.meta {
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.dot {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 8px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+
+.dot.white {
+  background: var(--ink);
+}
+
+.dot.black {
+  background: #111;
+}
+
+.empty {
+  padding: 48px 16px;
+  color: var(--muted);
+  text-align: center;
+}
 
 /* Dialogs */
-dialog { width: min(480px, calc(100vw - 32px)); padding: 22px 20px; border: 1px solid var(--line-soft); border-radius: 14px; background: var(--paper); color: var(--ink); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5); }
-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
-dialog form, .field { display: flex; flex-direction: column; gap: 12px; }
-.field { gap: 6px; }
-dialog h2 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
-dialog p { margin: 0; color: var(--muted); }
-input, textarea { width: 100%; min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: inherit; font: inherit; user-select: text; }
-textarea { padding: 12px; font: 13px/1.6 ui-monospace, monospace; resize: vertical; }
-:focus-visible { outline: 2px solid var(--flame); outline-offset: 2px; }
-.choices { display: flex; gap: 8px; }
-.choice { position: relative; flex: 1; }
-.choice input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.choice span { display: flex; align-items: center; justify-content: center; min-height: 48px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-weight: 550; }
-.choice input:checked + span { border-color: var(--flame); background: var(--flame-soft); }
-.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-.error { color: var(--bad); }
-.error:empty, .warning:empty { display: none; }
-.warning { color: var(--flame); }
-.meta .warning { display: block; }
 
-/* Board: full width, unless a short screen needs room below it; then it shrinks, but not below 280px.
-   Its size depends only on the screen (and Stockfish being on), so it stays put from move to move.
-   --below is the room kept under the board: header 56 + controls 64 + a two-line comment 72 + two
-   rows of moves 96; with Stockfish also the eval bar 8 + three lines 72; in a drill, header 56 + the
-   status 50, "Show move" 58 and a two-line comment 76.
-   --least is what must stay in view under the smallest board (#app): header 56 + controls 64 + two rows
-   of moves 96, with Stockfish also the eval bar 8 + three lines 64; in a drill, header 56 + the panel's
-   padding 20 + the status 40 + "Show move" 58. */
-.opening { --below: 288px; --least: 216px; }
-.opening.engine { --below: 368px; --least: 288px; }
-.drill { --below: 240px; --least: 174px; }
-.board, .eval { flex: none; align-self: center; width: min(100cqw, max(280px, 100dvh - var(--below))); }
-.board { aspect-ratio: 1; }
-cg-board { background: repeating-conic-gradient(var(--sq-dark) 0 25%, var(--sq-light) 0 50%) 0 0 / 25% 25%; }
-cg-board square.last-move { background-color: rgba(235, 94, 40, 0.3); }
-cg-board square.selected { background-color: rgba(235, 94, 40, 0.45); }
-cg-board square.move-dest { background: radial-gradient(rgba(64, 61, 57, 0.4) 18%, rgba(0, 0, 0, 0) 19%); }
-cg-board square.oc.move-dest { background: radial-gradient(transparent 0%, transparent 78%, rgba(64, 61, 57, 0.35) 79%); }
-cg-board square.check { background: radial-gradient(ellipse at center, rgba(235, 94, 40, 1) 0%, rgba(235, 94, 40, 0.75) 30%, rgba(235, 94, 40, 0) 85%); }
-.cg-wrap coords { color: #403d39; font: 600 10px var(--font); opacity: 0.75; }
-.cg-wrap coords.files { left: auto; right: 4px; bottom: 1px; text-align: right; }
-.cg-wrap coords.files coord { padding-right: 3px; }
-.board.wrong::after { content: ''; position: absolute; inset: 0; z-index: 3; background: rgba(179, 38, 30, 0.5); pointer-events: none; animation: fade 0.6s forwards; }
-@keyframes fade { to { opacity: 0; } }
-.eval { height: 8px; background: #403d39; }
-.eval-fill { width: 50%; height: 100%; background: #fffcf2; transition: width 0.45s ease; }
+dialog {
+  width: min(480px, calc(100vw - 32px));
+  padding: 22px 20px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+dialog form,
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field {
+  gap: 6px;
+}
+
+dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+dialog p {
+  margin: 0;
+  color: var(--muted);
+}
+
+input,
+textarea,
+select {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  user-select: text;
+}
+
+textarea {
+  padding: 12px;
+  font:
+    13px/1.6 ui-monospace,
+    monospace;
+  resize: vertical;
+}
+
+:focus-visible {
+  outline: 2px solid var(--flame);
+  outline-offset: 2px;
+}
+
+.choices {
+  display: flex;
+  gap: 8px;
+}
+
+.choice {
+  position: relative;
+  flex: 1;
+}
+
+.choice input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.choice span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  font-weight: 550;
+}
+
+.choice input:checked + span {
+  border-color: var(--flame);
+  background: var(--flame-soft);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.error {
+  color: var(--bad);
+}
+
+.warning {
+  color: var(--flame);
+}
+
+.error:empty,
+.warning:empty {
+  display: none;
+}
+
+.meta .warning {
+  display: block;
+}
+
+/* Board. The board area takes the room the page leaves it, up to the full width, but never less
+   than 280px; the board is the largest square that fits, with the eval bar under it when Stockfish
+   is on. The panel under the board (comment, Stockfish's lines, moves, a drill's status) keeps
+   --panel-room, and gives up room down to --panel-least only once the board is at its smallest.
+   Neither depends on what the panel shows, so the board keeps its size from move to move. */
+.opening {
+  --eval-height: 0px;
+  --panel-room: 168px; /* a two-line comment, 72px, and two rows of moves, 96px */
+  --panel-least: 96px; /* two rows of moves */
+}
+
+.opening.engine {
+  --eval-height: 8px;
+  --panel-room: 240px; /* with three engine lines, 72px */
+  --panel-least: 160px; /* with three engine lines, 64px, as the comment shrinks */
+}
+
+.drill {
+  --eval-height: 0px;
+  --panel-room: 184px; /* the status, 50px, "Show move", 58px, and a two-line comment, 76px */
+  --panel-least: 118px; /* the status and "Show move", with the panel's padding */
+}
+
+.board-area {
+  /* Takes nearly all of the free room, as the panel grows only by 1 for every 1000. */
+  flex: 1000 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: calc(280px + var(--eval-height));
+  max-height: calc(100cqw + var(--eval-height));
+  container-type: size;
+}
+
+.panel {
+  display: flex;
+  flex: 1 1 var(--panel-room);
+  flex-direction: column;
+  min-height: var(--panel-least);
+}
+
+.board,
+.eval {
+  flex: none;
+  width: min(100cqw, 100cqh - var(--eval-height));
+}
+
+.board {
+  aspect-ratio: 1;
+}
+
+cg-board {
+  background: repeating-conic-gradient(var(--sq-dark) 0 25%, var(--sq-light) 0 50%) 0 0 / 25% 25%;
+}
+
+cg-board square.last-move {
+  background-color: color-mix(in srgb, var(--flame) 30%, transparent);
+}
+
+cg-board square.selected {
+  background-color: color-mix(in srgb, var(--flame) 45%, transparent);
+}
+
+cg-board square.move-dest {
+  background: radial-gradient(
+    color-mix(in srgb, var(--sand) 40%, transparent) 18%,
+    transparent 19%
+  );
+}
+
+cg-board square.oc.move-dest {
+  background: radial-gradient(
+    transparent 0%,
+    transparent 78%,
+    color-mix(in srgb, var(--sand) 35%, transparent) 79%
+  );
+}
+
+cg-board square.check {
+  background: radial-gradient(
+    ellipse at center,
+    var(--flame) 0%,
+    color-mix(in srgb, var(--flame) 75%, transparent) 30%,
+    transparent 85%
+  );
+}
+
+.cg-wrap coords {
+  color: var(--sand);
+  font: 600 10px var(--font);
+  opacity: 0.75;
+}
+
+.cg-wrap coords.files {
+  left: auto;
+  right: 4px;
+  bottom: 1px;
+  text-align: right;
+}
+
+.cg-wrap coords.files coord {
+  padding-right: 3px;
+}
+
+.board.wrong::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: var(--wrong-flash);
+  pointer-events: none;
+  animation: fade 0.6s forwards;
+}
+
+@keyframes fade {
+  to {
+    opacity: 0;
+  }
+}
+
+.eval {
+  height: var(--eval-height);
+  background: var(--sand);
+}
+
+.eval-fill {
+  width: 50%;
+  height: 100%;
+  background: var(--ink);
+  transition: width 0.45s ease;
+}
 
 /* Opening */
-/* What doesn't fit (a long comment, a scratch line) scrolls here, so the move list keeps two rows. */
-.info { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 0 12px; }
-.comment { max-height: 6.8em; margin: 0 0 8px; padding: 8px 12px; overflow-y: auto; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); color: var(--muted); font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
-.comment:empty { display: none; }
-.switch { display: flex; align-items: center; gap: 10px; min-height: 48px; padding-right: 6px; color: var(--muted); font-size: 13.5px; font-weight: 550; }
-.switch input { appearance: none; position: relative; width: 38px; height: 22px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--line); transition: background 0.15s; }
-.switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fffcf2; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transition: transform 0.15s; }
-.switch input:checked { background: var(--flame); }
-.switch input:checked::after { transform: translateX(16px); }
-.engine-lines { margin-bottom: 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); font-size: 13px; }
-.engine-lines:empty { display: none; }
-.engine-lines:not(:empty) { min-height: 64px; }
-.engine-lines p { margin: 0; padding: 5px 10px; }
-.line { display: flex; align-items: baseline; gap: 10px; padding: 1px 10px; line-height: 1.4; white-space: nowrap; }
-.line + .line { border-top: 1px solid var(--line-soft); }
-.score { min-width: 3.4em; font-weight: 650; font-variant-numeric: tabular-nums; }
-.pv { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; }
-.depth { color: var(--muted); font-size: 12px; }
-.scratch { max-height: 84px; margin-bottom: 8px; padding: 2px 8px; overflow-y: auto; border: 1px dashed var(--line); border-radius: 8px; }
-.scratch:empty { display: none; }
-.scratch .caption { margin-right: 6px; }
-.moves { font-size: 15px; font-weight: 500; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.move { min-height: 38px; padding: 0 5px; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--muted); font: inherit; }
-.move.mine { color: var(--ink); font-weight: 650; }
-.move.active { background: var(--flame); color: var(--paper); }
-.move.left-from { box-shadow: inset 0 0 0 2px var(--flame); }
-.move .num { margin-right: -4px; font-weight: 400; }
-.glyphs { margin-left: -7px; }
-.variation { display: block; margin: 4px 0 6px; padding-left: 10px; border-left: 2px solid var(--line-soft); font-size: 14px; }
+
+/* What doesn't fit (a long comment, a scratch line) scrolls here, so that the move list keeps two
+   rows. */
+.info {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 12px;
+}
+
+.opening .scroll {
+  min-height: 96px;
+}
+
+.comment {
+  max-height: 6.8em;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.comment:empty {
+  display: none;
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding-right: 6px;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.switch input {
+  appearance: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background 0.15s;
+}
+
+.switch input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s;
+}
+
+.switch input:checked {
+  background: var(--flame);
+}
+
+.switch input:checked::after {
+  transform: translateX(16px);
+}
+
+.engine-lines {
+  margin-bottom: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 13px;
+}
+
+.engine-lines:empty {
+  display: none;
+}
+
+.engine-lines:not(:empty) {
+  min-height: 64px;
+}
+
+.engine-lines p {
+  margin: 0;
+  padding: 5px 10px;
+}
+
+.line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 1px 10px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.line + .line {
+  border-top: 1px solid var(--line-soft);
+}
+
+.score {
+  min-width: 3.4em;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.pv {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+
+.depth {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.scratch {
+  max-height: 84px;
+  margin-bottom: 8px;
+  padding: 2px 8px;
+  overflow-y: auto;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+
+.scratch:empty {
+  display: none;
+}
+
+.scratch .caption {
+  margin-right: 6px;
+}
+
+.moves {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.move {
+  min-height: 38px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font: inherit;
+}
+
+.move.mine {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.move.active {
+  background: var(--flame);
+  color: var(--paper);
+}
+
+.move.left-from {
+  box-shadow: inset 0 0 0 2px var(--flame);
+}
+
+.move .num {
+  margin-right: -4px;
+  font-weight: 400;
+}
+
+.glyphs {
+  margin-left: -7px;
+}
+
+.variation {
+  display: block;
+  margin: 4px 0 6px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line-soft);
+  font-size: 14px;
+}
 
 /* Drill */
-.status { min-height: 1.5em; margin: 4px 0 10px; font-size: 17px; font-weight: 650; }
-.show-move { margin-bottom: 10px; }
-.summary { display: flex; flex-direction: column; gap: 12px; padding: 32px 8px; text-align: center; }
-.summary p { margin: 0; color: var(--muted); }
-.summary .big { color: var(--ink); font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
+
+.status {
+  min-height: 1.5em;
+  margin: 4px 0 10px;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.show-move {
+  margin-bottom: 10px;
+}
+
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 32px 8px;
+  text-align: center;
+}
+
+.summary p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.summary .big {
+  color: var(--ink);
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}

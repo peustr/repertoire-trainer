@@ -10,4 +10,18 @@ buildscript {
 
 plugins {
     id("com.android.application") version "9.5.3" apply false
+    id("com.diffplug.spotless") version "8.12.0"
+}
+
+// ktlint formats the Kotlin code and build scripts, in the style set in ../.editorconfig:
+// `./gradlew spotlessApply` formats them and `./gradlew spotlessCheck` (run by CI) checks them.
+spotless {
+    kotlin {
+        target("app/src/**/*.kt")
+        ktlint("1.8.0")
+    }
+    kotlinGradle {
+        target("*.gradle.kts", "app/*.gradle.kts")
+        ktlint("1.8.0")
+    }
 }

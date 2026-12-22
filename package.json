@@ -1,18 +1,25 @@
 {
   "name": "repertoire-trainer",
-  "version": "1.0.0",
   "private": true,
   "description": "Offline chess opening trainer for Android",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "vendor": "node scripts/vendor.js",
-    "dev": "node scripts/serve.js"
+    "dev": "node scripts/serve.js",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write ."
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.0",
     "@lichess-org/chessground": "10.1.1",
     "chessops": "0.15.2",
     "stockfish": "19.0.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
+    "prettier": "3.10.2"
   }
 }

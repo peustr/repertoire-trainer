@@ -1,28 +1,35 @@
-// DOM helpers shared by the pages: elements, icons, dialogs, the board and navigation.
+// DOM helpers shared by the pages: elements, icons, dialogs, the page header, navigation and the
+// board.
 import { Chessground } from 'chessground';
-import { dests, position } from './chess.js';
+import { moveDestinations, position } from './chess.js';
 
-// h('button.primary', { onclick }, 'Text', child) builds an element.
-export function h(tag, attrs, ...children) {
+// h('button.primary', { onclick }, 'Text', child) builds an element: a tag with classes, then its
+// attributes (event handlers for on…, true for an empty attribute), then its children.
+export function h(tag, attributes, ...children) {
   const [name, ...classes] = tag.split('.');
   const el = document.createElement(name);
   if (classes.length) el.className = classes.join(' ');
-  for (const [key, value] of Object.entries(attrs || {})) {
+  for (const [key, value] of Object.entries(attributes || {})) {
     if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
     else if (key === 'value') el.value = value;
     else if (value === true) el.setAttribute(key, '');
     else if (value != null && value !== false) el.setAttribute(key, value);
   }
-  el.append(...children.flat().filter(c => c != null && c !== false));
+  el.append(...children.flat().filter(child => child != null && child !== false));
   return el;
 }
 
+// Line icons on a 24-pixel grid, as SVG paths.
 const ICONS = {
   back: 'M15 5l-7 7 7 7',
   next: 'M9 5l7 7-7 7',
   flip: 'M7 20V4M3 8l4-4 4 4M17 4v16M13 16l4 4 4-4',
   edit: 'M4 20h4L19 9l-4-4L4 16v4z',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  settings:
+    'M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1' +
+    'M13 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0' +
+    'M15 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
 };
 
 export function icon(name) {
@@ -31,7 +38,9 @@ export function icon(name) {
   return span;
 }
 
-// Shows a modal dialog; the form's buttons decide what happens.
+export const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+// Shows a modal dialog around a form; a button's value becomes the dialog's returnValue.
 export function openDialog(...children) {
   const dialog = h('dialog', {}, h('form', { method: 'dialog' }, ...children));
   dialog.addEventListener('close', () => dialog.remove());
@@ -40,57 +49,94 @@ export function openDialog(...children) {
   return dialog;
 }
 
-export function confirmDialog(text, okLabel) {
+// Resolves to true if the user confirms.
+export function confirmDialog(text, confirmLabel) {
   return new Promise(resolve => {
     const dialog = openDialog(
       h('p', {}, text),
-      h('div.actions', {}, h('button', { value: 'cancel' }, 'Cancel'), h('button.danger', { value: 'ok' }, okLabel)),
+      h(
+        'div.actions',
+        {},
+        h('button', { value: 'cancel' }, 'Cancel'),
+        h('button.danger', { value: 'confirm' }, confirmLabel),
+      ),
     );
-    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'));
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'));
   });
 }
 
-// Pages opened with go() are marked, so back() returns to them; a page reached another way (a typed
-// address) goes back to its parent instead: a drill to its opening, an opening to the library.
-export function go(path) {
-  history.pushState({ fromApp: true }, '', '#/' + path);
+// The header of the opening and drill pages: a back button, the title, and controls on the right.
+export const pageHeader = (title, ...controls) =>
+  h(
+    'header',
+    {},
+    h('button.icon-button', { 'aria-label': 'Back', onclick: goBack }, icon('back')),
+    title,
+    ...controls,
+  );
+
+// Pages opened with openPage() are marked, so goBack() returns to them. A page reached another way
+// (an address typed in a desktop browser) goes back to its parent: a drill to its opening, an
+// opening to the library.
+export function openPage(path) {
+  history.pushState({ openedInApp: true }, '', '#/' + path);
   dispatchEvent(new HashChangeEvent('hashchange'));
 }
-// Notes a page's progress in its history entry, which the app keeps when Android restarts it.
-export const note = data => history.replaceState({ ...history.state, ...data }, '');
 
-export function back() {
+export function goBack() {
   const [page, id] = location.hash.slice(2).split('/');
-  if (history.state?.fromApp) history.back();
+  if (history.state?.openedInApp) history.back();
   else location.replace(page === 'drill' ? '#/opening/' + id : '#/');
 }
 
-// A chessground board. show(node, movable, shapes) puts a tree node's position on it.
+// A page keeps its progress in its history entry, which survives Android restarting the app
+// (MainActivity.kt saves the WebView's history).
+export const pageState = () => history.state || {};
+export const savePageState = changes => history.replaceState({ ...history.state, ...changes }, '');
+
+const MOVE_ANIMATION_MS = 250;
+
+// A chessground board that calls onMove(from, to) when the user moves a piece.
 export function makeBoard(el, orientation, onMove) {
   const cg = Chessground(el, {
     orientation,
-    animation: { duration: 250 },
+    animation: { duration: MOVE_ANIMATION_MS },
     movable: { free: false, showDests: true, events: { after: onMove } },
     premovable: { enabled: false },
     drawable: { enabled: false },
   });
   return {
     cg,
-    show(node, movable, shapes = []) {
+
+    // Puts a tree node's position on the board. If `movable`, the side to move can play; `arrow`
+    // is a [from, to] move to draw.
+    show(node, { movable = false, arrow = null } = {}) {
       const pos = position(node.fen);
       cg.set({
         fen: node.fen,
         turnColor: pos.turn,
         check: pos.isCheck(),
         lastMove: node.move,
-        movable: { color: movable ? pos.turn : undefined, dests: movable ? dests(node.fen) : new Map() },
+        movable: {
+          color: movable ? pos.turn : undefined,
+          dests: movable ? moveDestinations(pos) : new Map(),
+        },
       });
-      cg.setAutoShapes(shapes);
+      cg.setAutoShapes(arrow ? [{ orig: arrow[0], dest: arrow[1], brush: 'green' }] : []);
     },
+
+    // Flashes the board red (style.css, .wrong). Reading offsetWidth between taking the class off
+    // and putting it back makes the browser lay the board out in between, so the animation starts
+    // again even when the last one is still running.
     flash() {
       el.classList.remove('wrong');
       void el.offsetWidth;
       el.classList.add('wrong');
+    },
+
+    // Removes the listeners chessground puts on the document and window.
+    destroy() {
+      cg.destroy();
     },
   };
 }

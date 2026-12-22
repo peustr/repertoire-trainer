@@ -1,27 +1,46 @@
-// Hash router for the three pages. Android's back button calls appBack().
+// Hash router for the three pages: #/ is the library, #/opening/<id> an opening and #/drill/<id>
+// its drill. Each page renders into #app and returns a function that frees what it holds.
+import { parseRepertoire } from './chess.js';
 import { renderDrill } from './drill.js';
 import { renderLibrary } from './library.js';
 import { renderOpening } from './opening.js';
-import { back } from './ui.js';
+import * as store from './store.js';
+import { goBack } from './ui.js';
 
 const pages = { opening: renderOpening, drill: renderDrill };
 const app = document.getElementById('app');
 let cleanup = null;
 
-// #/ is the library, #/opening/<id> an opening, #/drill/<id> a drill.
+// The last opening's move tree, which its opening and drill pages share. An opening's PGN never
+// changes, so its id is enough to tell whether the tree is still the right one.
+let loaded = { id: null, tree: null };
+
 function route() {
   cleanup?.();
-  const [page, ...args] = location.hash.slice(2).split('/');
+  cleanup = null;
   app.replaceChildren();
-  app.className = pages[page] ? page : 'library';
-  cleanup = (pages[page] || renderLibrary)(app, ...args) || null;
+  const [page, id] = location.hash.slice(2).split('/');
+  if (!pages[page]) {
+    app.className = 'library';
+    cleanup = renderLibrary(app);
+    return;
+  }
+  const opening = store.opening(id);
+  if (!opening) {
+    location.replace('#/'); // a deleted opening's address
+    return;
+  }
+  if (loaded.id !== id) loaded = { id, tree: parseRepertoire(store.pgn(id)) };
+  app.className = page;
+  cleanup = pages[page](app, opening, loaded.tree);
 }
 
-// Closes an open dialog or goes back a page. Returns false on the library, so the app exits.
+// Android's back button (MainActivity.kt): closes a dialog or goes back a page. Returns false on
+// the library, where back leaves the app.
 window.appBack = () => {
   const dialog = document.querySelector('dialog[open]');
   if (dialog) dialog.close();
-  else if (app.className !== 'library') back();
+  else if (app.className !== 'library') goBack();
   else return false;
   return true;
 };

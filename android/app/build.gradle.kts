@@ -28,6 +28,14 @@ android {
         }
     }
 
+    // CI runs Android Lint and fails on any warning. Versions are pinned and updated by hand, so the
+    // checks that compare them with the newest releases are off: they'd fail the build whenever
+    // something new comes out.
+    lint {
+        warningsAsErrors = true
+        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "OldTargetApi")
+    }
+
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
