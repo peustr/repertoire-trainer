@@ -1,0 +1,32 @@
+// Playing on a chessground board and reading it, in the unit tests.
+import { vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
+import { squareCentre } from '../../shared/board.js';
+import { nextFrame } from './frame.js';
+
+export { arrows, placement } from '../../shared/board.js';
+
+// The first field of a FEN, to compare with placement().
+export const placementOf = fen => fen.split(' ')[0];
+
+// The squares with a highlight, such as squaresMarked(board, 'last-move') → ['e2', 'e4'].
+export const squaresMarked = (boardEl, highlight) =>
+  [...boardEl.querySelectorAll(`square.${highlight}`)].map(square => square.cgKey).sort();
+
+export const isFlipped = boardEl => boardEl.classList.contains('orientation-black');
+
+// Taps a square, once chessground has sized the board (in the frame after it makes it).
+async function tapSquare(boardEl, square) {
+  const board = boardEl.querySelector('cg-board');
+  while (!board.getBoundingClientRect().width) await nextFrame();
+  await userEvent.click(board, { position: squareCentre(boardEl, square) });
+}
+
+// Plays a move by tapping its two squares, as the user can. Chessground tells the app about the
+// move a millisecond later; this waits for that, with fake timers too.
+export async function playMove(boardEl, from, to) {
+  await tapSquare(boardEl, from);
+  await tapSquare(boardEl, to);
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(1);
+  else await new Promise(resolve => setTimeout(resolve, 1));
+}

@@ -11,7 +11,6 @@ export function h(tag, attributes, ...children) {
   if (classes.length) el.className = classes.join(' ');
   for (const [key, value] of Object.entries(attributes || {})) {
     if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else if (key === 'value') el.value = value;
     else if (value === true) el.setAttribute(key, '');
     else if (value != null && value !== false) el.setAttribute(key, value);
   }

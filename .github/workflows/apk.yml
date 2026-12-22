@@ -1,5 +1,5 @@
-# On every push to main: checks the code, builds a signed release APK, and puts it in the release
-# tagged "latest".
+# On every push to main: checks the code, runs the tests, builds a signed release APK, and puts it
+# in the release tagged "latest".
 name: APK
 
 on:
@@ -33,6 +33,27 @@ jobs:
       - name: Copy the libraries into web/vendor
         run: npm run vendor
 
+      - name: Install headless Chromium for the tests
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: Run the unit tests, which must cover all of web/js
+        run: npm run test:unit
+
+      - name: Run the integration tests
+        run: npm run test:integration
+
+      # Playwright's trace of each failed integration test, and Vitest's screenshots of failed unit
+      # tests, to download from the run's page.
+      - name: Keep what the failed tests left
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: |
+            test-results/
+            .vitest/
+          if-no-files-found: ignore
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -51,9 +72,9 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
           ./gradlew --no-daemon spotlessCheck lintRelease assembleRelease
 
-      # The APK goes into a draft release first, so a failed upload leaves the current release as it
-      # is. Publishing the draft creates the "latest" tag at the commit the APK was built from. A draft
-      # left behind by a failed run is deleted by the next one.
+      # The APK goes into a draft release first, so a failed upload leaves the current release as
+      # it is. Publishing the draft creates the "latest" tag at the commit the APK was built from.
+      # A draft left behind by a failed run is deleted by the next one.
       - name: Put the APK in the "latest" release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -25,10 +25,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 
-// Hosts the web app, bundled as assets and served from https://appassets.androidplatform.net/assets/
-// (ES modules, Web Workers and WebAssembly don't load from file://). The page has two hooks for
-// this activity: window.appBack() for the back button, and window.appOpenFile() for a file picked
-// across a restart.
+// Hosts the web app, bundled as assets and served from
+// https://appassets.androidplatform.net/assets/ (ES modules, Web Workers and WebAssembly don't load
+// from file://). The page has two hooks for this activity: window.appBack() for the back button,
+// and window.appOpenFile() for a file picked across a restart.
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
 
@@ -42,9 +42,9 @@ class MainActivity : ComponentActivity() {
     // Set when the page's process has ended, so that the restarted activity starts afresh.
     private var pageProcessGone = false
 
-    // The PGN picker accepts any file type, because Android often doesn't recognise .pgn. If Android
-    // restarted the app while the picker was open, the page that asked is gone: the file goes to
-    // the reloaded page instead.
+    // The PGN picker accepts any file type, because Android often doesn't recognise .pgn. If
+    // Android restarted the app while the picker was open, the page that asked is gone: the file
+    // goes to the reloaded page instead.
     private val pickFile =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             val callback = fileChooserCallback
@@ -87,7 +87,8 @@ class MainActivity : ComponentActivity() {
         }
         setContentView(root)
 
-        // Back closes a dialog or goes back a page inside the app; on the library it leaves the app.
+        // Back closes a dialog or goes back a page inside the app; on the library, it leaves the
+        // app.
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -206,7 +207,7 @@ class MainActivity : ComponentActivity() {
                 WindowInsetsCompat.Type.displayCutout() or
                 WindowInsetsCompat.Type.ime()
 
-        // Module scripts and WebAssembly need exact MIME types; don't rely on the platform's guesses.
+        // Module scripts and WebAssembly need exact MIME types, rather than the platform's guesses.
         private val MIME_TYPES =
             mapOf("js" to "text/javascript", "wasm" to "application/wasm", "css" to "text/css")
     }

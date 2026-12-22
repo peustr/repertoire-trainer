@@ -28,8 +28,14 @@ web/                             the web app, copied into the APK's assets
   js/ui.js                        DOM helpers, dialogs, navigation, the board (chessground)
   vendor/                         the libraries, copied by `npm run vendor` (not in git)
 scripts/vendor.js                copies the libraries' browser files into web/vendor/
-scripts/serve.js                 serves web/ for development
-.github/workflows/apk.yml        CI: checks, builds and releases the APK
+scripts/serve.js                 serves web/ for development and the integration tests
+tests/unit/                      unit tests, one file per module of web/js, and their helpers
+tests/integration/               integration tests, one per workflow, and their helpers
+tests/shared/board.js            reads the board's pieces and arrows, for both kinds of test
+tests/fixtures/                  a PGN file to import
+vitest.config.js                 runs the unit tests
+playwright.config.js             runs the integration tests
+.github/workflows/apk.yml        CI: checks, tests, builds and releases the APK
 ```
 
 ### The Android shell
@@ -126,6 +132,36 @@ cd android
 ./gradlew lintRelease     # Android Lint
 ```
 
+### Testing
+
+There are two kinds of test, and CI runs both on every push. Both run in headless Chromium, the
+browser engine of Android's WebView.
+
+- **Unit tests** (`tests/unit/`, with Vitest's browser mode) test each module of `web/js` through
+  what the user sees and does: the page's text, the board's pieces and arrows, taps and typing.
+  A fake worker answers in place of Stockfish, and fake timers stand in for the app's pauses. They
+  must cover every statement, branch and function of `web/js`: the run fails below 100%.
+- **Integration tests** (`tests/integration/`, with Playwright) run each workflow of the app once,
+  from start to end, on a phone-sized screen, against the app as `scripts/serve.js` serves it, with
+  the real Stockfish: adding an opening from a PGN file, adding one from pasted PGN, renaming,
+  deleting, browsing an opening, exploring moves that aren't in its PGN, analysing with Stockfish,
+  changing Stockfish's settings and training. A test also fails when the page logs an error. A new
+  workflow gets a new integration test.
+
+The tests load the libraries from `web/vendor/`, so run `npm run vendor` first.
+
+```sh
+npx playwright install --only-shell chromium   # once: the headless Chromium (about 100 MB)
+npm test                   # the unit tests, then the integration tests
+npm run test:unit          # coverage/index.html then shows what the tests reach, line by line
+npm run test:integration
+npx vitest run tests/unit/drill.test.js -t "Show move"   # one file's tests whose name matches
+```
+
+While a user action runs in a unit test (a click, a tap, filling a field), Vitest moves fake timers
+on by 50 ms every 50 ms. A test that checks how long a pause lasts must therefore start the pause
+without one, as the drill's tests explain.
+
 ### Building an APK on your machine
 
 CI builds the APK that you install; a local build is for testing on a phone or an emulator. Run
@@ -149,9 +185,10 @@ number: set `GITHUB_RUN_NUMBER` above CI's latest run to install over a CI build
 
 ## Releases
 
-Every push to `main` runs `.github/workflows/apk.yml`: it lints the code, builds the release APK
-and puts it in the GitHub release tagged `latest`, as `repertoire-trainer.apk`. Install it from
-the release page on the phone; each new APK installs over the last one and keeps the openings.
+Every push to `main` runs `.github/workflows/apk.yml`: it lints the code, runs the tests, builds
+the release APK and puts it in the GitHub release tagged `latest`, as `repertoire-trainer.apk`.
+Install it from the release page on the phone; each new APK installs over the last one and keeps
+the openings.
 
 That works only while every APK is signed with the same key. The keystore and its passwords are in
 four Actions secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) and must

@@ -174,10 +174,14 @@ function addOpening(done, chosenFile) {
     }, READ_DELAY_MS);
   };
 
+  // The file's name, without its extension, is the opening's name unless the user typed another.
+  let fileName = '';
   const load = async file => {
     pgn.value = await readText(file);
-    name.value = file.name.replace(/\.[^.]*$/, '');
-    checkName(name);
+    if (!name.value.trim() || name.value === fileName) {
+      name.value = fileName = file.name.replace(/\.[^.]*$/, '');
+      checkName(name);
+    }
     check();
   };
   const fileInput = h('input', {

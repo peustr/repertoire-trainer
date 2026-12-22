@@ -7,6 +7,9 @@
   "scripts": {
     "vendor": "node scripts/vendor.js",
     "dev": "node scripts/serve.js",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "vitest run --coverage",
+    "test:integration": "playwright test",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write ."
   },
@@ -18,8 +21,14 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.2",
+    "@vitest/browser-playwright": "5.1.2",
+    "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.16.0",
     "globals": "17.15.0",
-    "prettier": "3.10.2"
+    "playwright": "1.65.2",
+    "prettier": "3.10.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
   }
 }

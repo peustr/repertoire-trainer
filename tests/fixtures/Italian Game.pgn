@@ -1,0 +1,14 @@
+[Event "Italian Game: Giuoco Piano"]
+[Result "*"]
+[Variant "Standard"]
+[ECO "C50"]
+
+{ The Italian Game, as a study of two chapters. }
+1. e4 e5 2. Nf3 Nc6 3. Bc4 { [%cal Gc4f7] The bishop aims at f7. } 3... Bc5 (3... Nf6 4. Ng5) 4. c3 *
+
+[Event "Italian Game: Two Knights Defence"]
+[Result "*"]
+[Variant "Standard"]
+[ECO "C55"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. d3 { [%clk 0:10:00] The quiet way. } *

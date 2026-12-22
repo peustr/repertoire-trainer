@@ -1,0 +1,345 @@
+// library.js: the list of openings, and adding, renaming and deleting them.
+import { describe, expect, test, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { renderLibrary } from '../../web/js/library.js';
+import * as store from '../../web/js/store.js';
+import { button, showPage } from './helpers/pages.js';
+import { failWrites, limitStorage, storageUsed } from './helpers/storage.js';
+
+const ITALIAN_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bc4 (3. Bb5 a6) *';
+const SUMMARY = { lineCount: 1, unreadMoveCount: 0, skippedGameCount: 0 };
+
+const showLibrary = () => showPage('library', renderLibrary);
+const cards = () => [...document.querySelectorAll('.card .open')].map(card => card.innerText);
+const nameField = () => page.getByRole('textbox', { name: 'Name' });
+const pgnField = () => page.getByPlaceholder('…or paste PGN here');
+const dialog = () => page.getByRole('dialog');
+
+describe('the list', () => {
+  test('shows each opening with its colour, its number of lines and what its PGN left out', () => {
+    store.addOpening({ name: 'Italian', colour: 'white', ...SUMMARY, lineCount: 2 }, ITALIAN_PGN);
+    store.addOpening(
+      { name: 'Sicilian', colour: 'black', lineCount: 1, unreadMoveCount: 2, skippedGameCount: 1 },
+      '1. e4 c5 *',
+    );
+
+    showLibrary();
+
+    expect(cards()).toEqual([
+      'Italian\nWhite · 2 lines',
+      'Sicilian\nBlack · 1 line\n2 unreadable moves · 1 game left out',
+    ]);
+  });
+
+  test('says when there are no openings yet', async () => {
+    showLibrary();
+
+    await expect.element(page.getByText('No openings yet. Add one from a PGN file.')).toBeVisible();
+  });
+
+  test('opens an opening when its card is tapped', async () => {
+    store.addOpening({ name: 'Italian', colour: 'white', ...SUMMARY }, ITALIAN_PGN);
+    showLibrary();
+
+    await page.getByText('Italian').click();
+
+    expect(location.hash).toBe(`#/opening/${store.openings()[0].id}`);
+  });
+});
+
+describe('adding an opening', () => {
+  // A PGN file as the file picker gives it.
+  const pgnFile = (name, content = ITALIAN_PGN) => new File([content], name);
+  const choose = file => userEvent.upload(document.querySelector('input[type=file]'), file);
+
+  test('focuses the file button when the dialog opens, so that no keyboard comes up', async () => {
+    showLibrary();
+
+    await button('Add opening').click();
+
+    await expect.element(button('Choose PGN file')).toHaveFocus();
+  });
+
+  test('adds pasted PGN under the name given, as White unless Black is chosen', async () => {
+    showLibrary();
+
+    await button('Add opening').click();
+    await pgnField().fill(ITALIAN_PGN);
+    await nameField().fill('  Italian  ');
+    await page.getByRole('radio', { name: 'Black' }).click();
+    await button('Add').click();
+
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(store.openings()).toEqual([
+      { id: expect.any(String), name: 'Italian', colour: 'black', ...SUMMARY, lineCount: 2 },
+    ]);
+    expect(store.pgn(store.openings()[0].id)).toBe(ITALIAN_PGN);
+    expect(cards()).toEqual(['Italian\nBlack · 2 lines']);
+  });
+
+  test('adds a file chosen in the file picker, named after the file', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    const fileInput = document.querySelector('input[type=file]');
+    let pickerOpened = false;
+    fileInput.addEventListener('click', () => (pickerOpened = true));
+
+    await button('Choose PGN file').click();
+    expect(pickerOpened).toBe(true);
+    await choose(pgnFile('Italian.repertoire.pgn'));
+    await expect.element(nameField()).toHaveValue('Italian.repertoire');
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    await button('Add').click();
+
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(store.openings()).toEqual([
+      {
+        id: expect.any(String),
+        name: 'Italian.repertoire',
+        colour: 'white',
+        ...SUMMARY,
+        lineCount: 2,
+      },
+    ]);
+  });
+
+  test('keeps a typed name when a file is chosen, but not an earlier file’s name', async () => {
+    showLibrary();
+
+    await button('Add opening').click();
+    await choose(pgnFile('Italian.pgn'));
+    await expect.element(nameField()).toHaveValue('Italian');
+    await choose(pgnFile('Sicilian.pgn', '1. e4 c5 *'));
+    await expect.element(nameField()).toHaveValue('Sicilian');
+    await nameField().fill('My Sicilian');
+    await choose(pgnFile('Najdorf.pgn', '1. e4 c5 2. Nf3 d6 *'));
+    await expect.element(pgnField()).toHaveValue('1. e4 c5 2. Nf3 d6 *');
+
+    await expect.element(nameField()).toHaveValue('My Sicilian');
+  });
+
+  test('changes nothing when the file picker is closed without a file', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    await pgnField().fill(ITALIAN_PGN);
+    await nameField().fill('Italian');
+
+    await choose([]);
+
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    await expect.element(nameField()).toHaveValue('Italian');
+  });
+
+  // The PGN `1. Nf3 {Réti} d5 *` as the bytes of a file saved in each text encoding.
+  const RETI = '1. Nf3 {Réti} d5 *';
+  const codes = [...RETI].map(char => char.charCodeAt(0));
+  test.each([
+    ['UTF-8', new TextEncoder().encode(RETI)],
+    ['UTF-8 with a byte order mark', [0xef, 0xbb, 0xbf, ...new TextEncoder().encode(RETI)]],
+    ['UTF-16, little-endian', [0xff, 0xfe, ...codes.flatMap(code => [code & 0xff, code >> 8])]],
+    ['UTF-16, big-endian', [0xfe, 0xff, ...codes.flatMap(code => [code >> 8, code & 0xff])]],
+    ['Windows-1252', codes], // é is 0xE9, a byte that can't stand alone in UTF-8
+  ])('reads a file saved in %s', async (_, bytes) => {
+    showLibrary();
+
+    await button('Add opening').click();
+    await choose(pgnFile('Reti.pgn', new Uint8Array(bytes)));
+
+    await expect.element(pgnField()).toHaveValue(RETI);
+  });
+
+  test('notes what the PGN leaves out when typing pauses, never splitting a move', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    const note = () => document.querySelector('dialog .warning').textContent;
+    // Vitest moves fake timers on while a user action runs; typing as an input event doesn't.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const type = text => {
+      const field = pgnField().element();
+      field.value = text;
+      field.dispatchEvent(new Event('input'));
+    };
+
+    type('1. e4 e5 2. Sf3 *');
+    vi.advanceTimersByTime(299);
+    expect(note()).toBe('');
+    vi.advanceTimersByTime(1);
+    expect(note()).toBe('1 move could not be read: 2.\u00a0Sf3. Lines through it stop before it.');
+
+    const unreadable = ['1. Sf3', '1. Lb5', '1. Dd4', '1. Tf1', '1. Kf9', '1. O-O-O'];
+    const endgame = '[SetUp "1"]\n[FEN "8/8/8/4k3/8/8/8/4K3 w - - 0 1"]\n\n1. Kd1 *';
+    const games = [...unreadable, '1. Ka9', '1. Kb9'].map(moves => `${moves} *`);
+    type([...games, endgame, endgame].join('\n\n'));
+    vi.advanceTimersByTime(300);
+    expect(note()).toBe(
+      '8 moves could not be read: 1.\u00a0Sf3, 1.\u00a0Lb5, 1.\u00a0Dd4, 1.\u00a0Tf1, ' +
+        '1.\u00a0Kf9 and 3 more. Lines through them stop before them. ' +
+        '2 games start from another position and are left out.',
+    );
+
+    type(`1. e4 *\n\n${endgame}`);
+    vi.advanceTimersByTime(300);
+    expect(note()).toBe('1 game starts from another position and is left out.');
+
+    type('1. O-O-O *');
+    vi.advanceTimersByTime(300);
+    expect(note()).toContain('1.\u00a0O\u2011O\u2011O');
+
+    type('');
+    vi.advanceTimersByTime(300);
+    expect(note()).toBe('');
+  });
+
+  test('refuses PGN with no moves from the start position until the PGN changes', async () => {
+    showLibrary();
+    const message =
+      'No moves found. Choose a PGN file or paste PGN that starts from the initial position.';
+
+    await button('Add opening').click();
+    await pgnField().fill('These are my notes on the Italian.');
+    await nameField().fill('Italian');
+    await button('Add').click();
+    await expect.element(page.getByText(message)).toBeVisible();
+    expect(store.openings()).toEqual([]);
+
+    await pgnField().fill(ITALIAN_PGN);
+    await expect.element(page.getByText(message)).not.toBeInTheDocument();
+  });
+
+  test('saves nothing and keeps the dialog open when storage is full, saying so', async () => {
+    showLibrary();
+    limitStorage(storageUsed());
+
+    await button('Add opening').click();
+    await pgnField().fill(ITALIAN_PGN);
+    await nameField().fill('Italian');
+    await button('Add').click();
+
+    await expect
+      .element(page.getByText('There is not enough storage space left for this PGN.'))
+      .toBeVisible();
+    await expect.element(dialog()).toBeVisible();
+    expect(store.openings()).toEqual([]);
+  });
+
+  test('shows any other error that stops the opening being saved', async () => {
+    showLibrary();
+    failWrites('pgn:', new Error('The disk is broken.'));
+
+    await button('Add opening').click();
+    await pgnField().fill(ITALIAN_PGN);
+    await nameField().fill('Italian');
+    await button('Add').click();
+
+    await expect.element(page.getByText('Could not save: The disk is broken.')).toBeVisible();
+  });
+
+  test('adds nothing when cancelled', async () => {
+    showLibrary();
+
+    await button('Add opening').click();
+    await pgnField().fill(ITALIAN_PGN);
+    await nameField().fill('Italian');
+    await button('Cancel').click();
+
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(store.openings()).toEqual([]);
+  });
+
+  test('opens a file chosen during an Android restart, while the library is shown', async () => {
+    const { leave } = showLibrary();
+
+    window.appOpenFile(btoa(ITALIAN_PGN), 'Italian.pgn');
+    await expect.element(nameField()).toHaveValue('Italian');
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+
+    leave();
+    expect(window.appOpenFile).toBeUndefined();
+  });
+});
+
+describe('renaming and deleting', () => {
+  const ITALIAN = { name: 'Italian', colour: 'white', ...SUMMARY };
+
+  test('renames an opening, with its old name selected so that typing replaces it', async () => {
+    store.addOpening(ITALIAN, ITALIAN_PGN);
+    showLibrary();
+
+    await button('Rename').click();
+    await userEvent.keyboard('Giuoco Piano');
+    await button('Save').click();
+
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(store.openings()[0].name).toBe('Giuoco Piano');
+    expect(cards()).toEqual(['Giuoco Piano\nWhite · 1 line']);
+  });
+
+  test.each([
+    ['Add opening', 'Add', () => pgnField().fill(ITALIAN_PGN)],
+    ['Rename', 'Save', () => {}],
+  ])('the %s dialog refuses a blank name', async (opener, save, fillTheRest) => {
+    store.addOpening(ITALIAN, ITALIAN_PGN);
+    showLibrary();
+
+    await button(opener).click();
+    await fillTheRest();
+    await nameField().fill('   ');
+    await button(save).click();
+
+    await expect.element(dialog()).toBeVisible();
+    expect(nameField().element().validationMessage).toBe('Enter a name.');
+    expect(store.openings()).toEqual([{ id: expect.any(String), ...ITALIAN }]);
+  });
+
+  test('keeps the old name when storage is too full for the new one, saying so', async () => {
+    store.addOpening(ITALIAN, ITALIAN_PGN);
+    showLibrary();
+    limitStorage(storageUsed());
+
+    await button('Rename').click();
+    await nameField().fill('The Italian Game, with 3... Bc5');
+    await button('Save').click();
+
+    await expect
+      .element(page.getByText('There is not enough storage space left to save this.'))
+      .toBeVisible();
+    expect(store.openings()[0].name).toBe('Italian');
+  });
+
+  test('deletes an opening once the user confirms', async () => {
+    store.addOpening(ITALIAN, ITALIAN_PGN);
+    showLibrary();
+
+    await button('Delete').click();
+    const question = page.getByText('Delete “Italian”? This can’t be undone.');
+    await expect.element(question).toBeVisible();
+    await dialog().getByRole('button', { name: 'Delete' }).click();
+
+    await expect.element(page.getByText('No openings yet. Add one from a PGN file.')).toBeVisible();
+    expect(store.openings()).toEqual([]);
+  });
+
+  test('keeps the old name when renaming is cancelled', async () => {
+    store.addOpening(ITALIAN, ITALIAN_PGN);
+    showLibrary();
+
+    await button('Rename').click();
+    await nameField().fill('Giuoco Piano');
+    await button('Cancel').click();
+
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(store.openings()[0].name).toBe('Italian');
+  });
+
+  test('keeps an opening when the user cancels its deletion', async () => {
+    store.addOpening(ITALIAN, ITALIAN_PGN);
+    showLibrary();
+
+    await button('Delete').click();
+    await button('Cancel').click();
+
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(store.openings()).toHaveLength(1);
+    expect(cards()).toEqual(['Italian\nWhite · 1 line']);
+  });
+});

@@ -1,0 +1,240 @@
+// engine.js: Stockfish in a Web Worker, which the tests replace with a stand-in (fakeStockfish)
+// that records the commands it gets and answers with lines of Stockfish's output.
+import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
+import * as store from '../../web/js/store.js';
+import { freshCopy } from './helpers/modules.js';
+import { nextFrame } from './helpers/frame.js';
+import { fakeStockfish, info, setPageHidden } from './helpers/stockfish.js';
+
+const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const AFTER_E4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+const SEARCH_START = [`position fen ${START}`, 'go depth 20'];
+const SEARCH_AFTER_E4 = [`position fen ${AFTER_E4}`, 'go depth 20'];
+
+let stockfish;
+let engine;
+let seen; // how many of Stockfish's commands newCommands() has returned
+// Each test has an engine of its own, ended when the test finishes.
+beforeEach(async () => {
+  stockfish = fakeStockfish();
+  engine = await freshCopy('engine.js');
+  seen = 0;
+  onTestFinished(() => engine.quit());
+});
+
+// The commands Stockfish got since the last call.
+function newCommands() {
+  const commands = stockfish.workers.flatMap(worker => worker.received);
+  const since = commands.slice(seen);
+  seen = commands.length;
+  return since;
+}
+
+// Starts analysing a position, returning the lists of lines the page will be given.
+function analyse(fen) {
+  const updates = [];
+  engine.analyse(fen, found => updates.push(found));
+  return updates;
+}
+
+describe('starting', () => {
+  test('starts the lite single-threaded Stockfish with the default settings, then searches', () => {
+    analyse(START);
+
+    expect(stockfish.worker.url).toBe('vendor/stockfish/stockfish-19-lite-single.js');
+    expect(newCommands()).toEqual([
+      'uci',
+      'setoption name Hash value 32',
+      'setoption name MultiPV value 3',
+      'isready',
+      ...SEARCH_START,
+    ]);
+  });
+
+  test('uses the saved settings, and the default for any setting not saved', () => {
+    store.saveEngineSettings({ lines: 5, memory: 128 });
+
+    analyse(START);
+
+    expect(engine.settings()).toEqual({ depth: 20, lines: 5, memory: 128 });
+    expect(newCommands()).toEqual(
+      expect.arrayContaining([
+        'setoption name Hash value 128',
+        'setoption name MultiPV value 5',
+        'go depth 20',
+      ]),
+    );
+  });
+});
+
+describe('reporting', () => {
+  test('reports a frame’s lines together, best first, with depth, score and moves', async () => {
+    const updates = analyse(START);
+
+    stockfish.say(
+      info(8, { multipv: 1, cp: 31, pv: 'e2e4 e7e5' }),
+      info(8, { multipv: 2, cp: 25, pv: 'd2d4' }),
+    );
+    expect(updates).toEqual([]);
+    await nextFrame();
+
+    expect(updates).toEqual([
+      [
+        { depth: 8, cp: 31, pv: ['e2e4', 'e7e5'] },
+        { depth: 8, cp: 25, pv: ['d2d4'] },
+      ],
+    ]);
+  });
+
+  test("gives scores from White's side when Black is to move", async () => {
+    const updates = analyse(AFTER_E4);
+
+    stockfish.say(
+      info(9, { multipv: 1, cp: -28, pv: 'c7c5' }),
+      info(9, { multipv: 2, mate: 4, pv: 'f7f6' }),
+    );
+    await nextFrame();
+
+    expect(updates.at(-1)).toEqual([
+      { depth: 9, cp: 28, pv: ['c7c5'] },
+      { depth: 9, mate: -4, pv: ['f7f6'] },
+    ]);
+  });
+
+  test('leaves out what is not a line with an exact score', async () => {
+    const updates = analyse(START);
+
+    stockfish.say(
+      'readyok',
+      'info string NNUE evaluation using nn-1c0000000000.nnue',
+      'info depth 12 currmove e2e4 currmovenumber 1',
+      'info depth 0 score mate 0',
+      info(12, { cp: 40, bound: 'lowerbound', pv: 'e2e4' }),
+      info(12, { cp: 10, bound: 'upperbound', pv: 'e2e4' }),
+    );
+    await nextFrame();
+    expect(updates).toEqual([]);
+
+    stockfish.say(info(12, { cp: 30, pv: 'e2e4' }));
+    await nextFrame();
+    expect(updates).toEqual([[{ depth: 12, cp: 30, pv: ['e2e4'] }]]);
+  });
+});
+
+describe('moving on', () => {
+  test('stops the search for a new position, and never reports the old one for it', async () => {
+    const before = analyse(START);
+    stockfish.say(info(5, { cp: 30, pv: 'e2e4' }));
+    newCommands();
+
+    const after = analyse(AFTER_E4);
+    expect(newCommands()).toEqual(['stop']);
+    stockfish.say(info(6, { cp: 35, pv: 'd2d4' }), 'bestmove d2d4 ponder d7d5');
+    expect(newCommands()).toEqual(SEARCH_AFTER_E4);
+    await nextFrame();
+    expect(before).toEqual([]);
+    expect(after).toEqual([]);
+
+    stockfish.say(info(1, { cp: -30, pv: 'e7e5' }));
+    await nextFrame();
+    expect(after).toEqual([[{ depth: 1, cp: 30, pv: ['e7e5'] }]]);
+  });
+
+  test('stop() ends the search, reporting no more, and keeps Stockfish for later', async () => {
+    const updates = analyse(START);
+    newCommands();
+
+    engine.stop();
+    expect(newCommands()).toEqual(['stop']);
+    stockfish.say(info(7, { cp: 30, pv: 'e2e4' }), 'bestmove e2e4');
+    await nextFrame();
+    expect(updates).toEqual([]);
+
+    analyse(AFTER_E4);
+    expect(stockfish.workers).toHaveLength(1);
+    expect(newCommands()).toEqual(SEARCH_AFTER_E4);
+  });
+
+  test('quit() ends Stockfish; the next analysis starts one with the settings then', () => {
+    analyse(START);
+
+    engine.quit();
+    store.saveEngineSettings({ depth: 14, lines: 1, memory: 64 });
+    analyse(START);
+
+    const [first, second] = stockfish.workers;
+    expect(first.terminated).toBe(true);
+    expect(second.received).toEqual([
+      'uci',
+      'setoption name Hash value 64',
+      'setoption name MultiPV value 1',
+      'isready',
+      `position fen ${START}`,
+      'go depth 14',
+    ]);
+  });
+
+  test('tells the page when Stockfish fails, and starts a new one for the next position', () => {
+    const updates = analyse(START);
+
+    stockfish.crash();
+    expect(updates).toEqual([null]);
+    expect(stockfish.worker.terminated).toBe(true);
+
+    analyse(START);
+    expect(stockfish.workers).toHaveLength(2);
+  });
+});
+
+describe('while the app is out of sight', () => {
+  test('stops searching, and searches the same position again when the app is back', async () => {
+    const updates = analyse(START);
+    newCommands();
+
+    setPageHidden(true);
+    expect(newCommands()).toEqual(['stop']);
+    stockfish.say('bestmove e2e4');
+    expect(newCommands()).toEqual([]);
+
+    setPageHidden(false);
+    expect(newCommands()).toEqual(SEARCH_START);
+    stockfish.say(info(3, { cp: 20, pv: 'e2e4' }));
+    await nextFrame();
+    expect(updates).toEqual([[{ depth: 3, cp: 20, pv: ['e2e4'] }]]);
+  });
+
+  test('searches a position asked for just before the app was hidden once it is back', () => {
+    analyse(START);
+    analyse(AFTER_E4);
+    setPageHidden(true);
+    stockfish.say('bestmove e2e4');
+    newCommands();
+
+    setPageHidden(false);
+
+    expect(newCommands()).toEqual(SEARCH_AFTER_E4);
+  });
+
+  test('sends nothing when the search had already finished', () => {
+    analyse(START);
+    stockfish.say('bestmove e2e4');
+    newCommands();
+
+    setPageHidden(true);
+    setPageHidden(false);
+
+    expect(newCommands()).toEqual([]);
+  });
+
+  test('leaves alone a search that stop() was ending as the app went out of sight', () => {
+    analyse(START);
+    engine.stop();
+    newCommands();
+
+    setPageHidden(true);
+    stockfish.say('bestmove e2e4');
+    setPageHidden(false);
+
+    expect(newCommands()).toEqual([]);
+  });
+});

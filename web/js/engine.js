@@ -50,9 +50,10 @@ export function quit() {
   pausedFen = null;
 }
 
-// A search stops while the app is out of sight, and goes on when it's back.
+// A search stops while the app is out of sight, and goes on when it's back. One that stop() is
+// already ending is left to end.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && searching) {
+  if (document.hidden && searching && onUpdate) {
     pausedFen = waitingFen || searchedFen;
     waitingFen = null;
     worker.postMessage('stop');
@@ -89,23 +90,21 @@ function search() {
 }
 
 // Reads a line of Stockfish's output (the UCI protocol). A search ends with `bestmove`. Its
-// progress comes as `info` lines, of which only those with a principal variation (` pv `) and an
-// exact score are used: others report the move being searched, or a score that is only a lower or
-// upper bound, to be searched again. Lines that arrive after a new position was asked for are left
-// out.
+// progress comes as `info` lines, of which only those with a score and a principal variation
+// (` pv `) are used, unless the score is only a lower or upper bound, to be searched again. Other
+// `info` lines report the move being searched, or a position without moves ("score mate 0").
+// Lines that arrive after a new position was asked for are left out.
 function receive(line) {
   if (line.startsWith('bestmove')) {
     searching = false;
     search();
     return;
   }
-  if (waitingFen || !line.startsWith('info') || !line.includes(' pv ')) return;
-  if (/ (lower|upper)bound/.test(line)) return;
-  const score = line.match(/ score (cp|mate) (-?\d+)/);
-  if (!score) return;
+  const score = line.match(/^info .* score (cp|mate) (-?\d+)/);
+  if (waitingFen || !score || !line.includes(' pv ') || / (lower|upper)bound/.test(line)) return;
   // Stockfish scores from the side to move; the app shows scores from White's side.
   const sign = searchedFen.split(' ')[1] === 'w' ? 1 : -1;
-  const rank = Number(line.match(/ multipv (\d+)/)?.[1] ?? 1);
+  const rank = Number(line.match(/ multipv (\d+)/)[1]);
   found[rank - 1] = {
     depth: Number(line.match(/ depth (\d+)/)[1]),
     [score[1]]: sign * Number(score[2]),

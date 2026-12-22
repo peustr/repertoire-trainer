@@ -47,7 +47,7 @@ export function renderOpening(root, opening, tree) {
   const saved = pageState();
   if (saved.engine !== undefined) engineOn = saved.engine;
   let start = tree;
-  for (const i of saved.at || lastShown.get(opening.id) || []) start = start.children[i] || start;
+  for (const i of saved.at || lastShown.get(opening.id) || []) start = start.children[i];
   showLineThrough(start);
 
   const boardEl = h('div.board');
@@ -144,7 +144,6 @@ export function renderOpening(root, opening, tree) {
   function onMove(from, to) {
     const node = line[cursor];
     const played = boardMove(node.fen, from, to);
-    if (!played) return update();
     let next = findChild(node, played, from, to);
     if (!next && line[cursor + 1]?.fen === played.fen) next = line[cursor + 1];
     if (!next) next = { ...newNode(node, played), scratch: true };
@@ -288,10 +287,11 @@ function keepInView(box, el) {
   }
 }
 
-// A score in pawns ("+0.3", "0.0", never "-0.0"), or as mate in N ("#-2" when Black mates).
+// A score in pawns ("+0.3", "0.0", never "-0.0"), or as mate in N ("#-2" when Black mates). A
+// half rounds away from zero, so that the same advantage reads the same for either side.
 function score(engineLine) {
   if (engineLine.mate !== undefined) return '#' + engineLine.mate;
-  const pawns = Math.round(engineLine.cp / 10) / 10;
+  const pawns = (Math.sign(engineLine.cp) * Math.round(Math.abs(engineLine.cp) / 10)) / 10;
   return (pawns > 0 ? '+' : '') + pawns.toFixed(1);
 }
 

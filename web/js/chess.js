@@ -56,13 +56,13 @@ function play(pos, move) {
   return { san, move: [makeSquare(move.from), makeSquare(to)], fen: makeFen(pos.toSetup()) };
 }
 
-// The move a user made on the board (a pawn promotes to a queen), or null if it is illegal.
+// The move a user made on the board, which offers only legal moves (moveDestinations). A pawn
+// promotes to a queen; a king moved onto its rook castles.
 export function boardMove(fen, from, to) {
   const pos = position(fen);
   const move = { from: parseSquare(from), to: parseSquare(to) };
   if (pos.board.pawn.has(move.from) && (to[1] === '1' || to[1] === '8')) move.promotion = 'queen';
-  const legal = normalizeMove(pos, move);
-  return pos.isLegal(legal) ? play(pos, legal) : null;
+  return play(pos, normalizeMove(pos, move));
 }
 
 // The child of `node` that a board move reaches. Matching the squares as well finds an
@@ -131,6 +131,8 @@ export function parseRepertoire(text) {
     unreadMoves: [],
     skippedGames: 0,
   };
+  // Each node's comments so far, so that a comment that several games share is added once.
+  const commentsOf = new Map();
   for (const game of parsePgn(markUnreadableWords(text))) {
     const start = startingPosition(game.headers);
     if (start.isErr || positionKey(makeFen(start.value.toSetup())) !== positionKey(START)) {
@@ -138,14 +140,14 @@ export function parseRepertoire(text) {
       continue;
     }
     if (!root.comment) root.comment = cleanComment(game.comments);
-    addMoves(root, game.moves, root.unreadMoves);
+    addMoves(root, game.moves, root.unreadMoves, commentsOf);
   }
   root.unreadMoves = [...new Set(root.unreadMoves)];
   return root;
 }
 
 // Adds the moves after a chessops PGN node to a tree node, merging moves that are already there.
-function addMoves(node, pgnNode, unreadMoves) {
+function addMoves(node, pgnNode, unreadMoves, commentsOf) {
   if (!pgnNode.children.length) return;
   const pos = position(node.fen);
   for (const child of pgnNode.children) {
@@ -160,13 +162,16 @@ function addMoves(node, pgnNode, unreadMoves) {
     if (!next) node.children.push((next = newNode(node, played)));
     const comments = [...(child.data.startingComments || []), ...(child.data.comments || [])];
     const comment = cleanComment(comments);
-    if (comment && !next.comment.includes(comment))
-      next.comment = `${next.comment} ${comment}`.trim();
+    const added = commentsOf.get(next) || new Set();
+    if (comment && !added.has(comment)) {
+      commentsOf.set(next, added.add(comment));
+      next.comment = [...added].join(' ');
+    }
     for (const nag of child.data.nags || []) {
       const glyph = GLYPHS[nag];
       if (glyph && !next.glyphs.includes(glyph)) next.glyphs.push(glyph);
     }
-    addMoves(next, child, unreadMoves);
+    addMoves(next, child, unreadMoves, commentsOf);
   }
 }
 

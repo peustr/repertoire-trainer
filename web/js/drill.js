@@ -69,8 +69,8 @@ export function renderDrill(root, opening, tree) {
     const expected = expectedMove();
     const played = boardMove(node.fen, from, to);
     const sameSquares = expected.move[0] === from && expected.move[1] === to; // an under-promotion
-    if (played && (played.fen === expected.fen || sameSquares)) return playMove(expected);
-    if (played && repertoireMoves.get(positionKey(node.fen))?.has(played.san)) {
+    if (played.fen === expected.fen || sameSquares) return playMove(expected);
+    if (repertoireMoves.get(positionKey(node.fen))?.has(played.san)) {
       const san = played.san;
       status.textContent = `${san} belongs to another of your lines. Play this line’s move.`;
     } else {

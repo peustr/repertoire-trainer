@@ -7,3 +7,6 @@ android/app/build/
 android/local.properties
 *.jks
 *.keystore
+coverage/
+test-results/
+.vitest/

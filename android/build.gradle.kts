@@ -1,4 +1,5 @@
-// AGP 9 compiles Kotlin itself; the classpath entry picks the Kotlin version (AGP 9.5 defaults to 2.2.10).
+// AGP 9 compiles Kotlin itself; the classpath entry picks the Kotlin version (AGP 9.5 defaults to
+// 2.2.10).
 buildscript {
     repositories {
         mavenCentral()

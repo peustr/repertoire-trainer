@@ -15,10 +15,11 @@ android {
         versionName = "1.$versionCode"
     }
 
-    // The web app, with the libraries copied in by `npm run vendor`, is served from the APK's assets.
+    // The web app, with the libraries that `npm run vendor` copies in, is the APK's assets.
     sourceSets["main"].assets.directories.add("../../web")
 
-    // The release key comes from the environment (GitHub Actions secrets), never from the repository.
+    // The release key comes from the environment (GitHub Actions secrets), never from the
+    // repository.
     signingConfigs {
         create("release") {
             storeFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }
@@ -28,9 +29,9 @@ android {
         }
     }
 
-    // CI runs Android Lint and fails on any warning. Versions are pinned and updated by hand, so the
-    // checks that compare them with the newest releases are off: they'd fail the build whenever
-    // something new comes out.
+    // CI runs Android Lint and fails on any warning. Versions are pinned and updated by hand, so
+    // the checks that compare them with the newest releases are off: they'd fail the build
+    // whenever something new comes out.
     lint {
         warningsAsErrors = true
         disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "OldTargetApi")

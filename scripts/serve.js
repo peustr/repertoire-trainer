@@ -1,4 +1,5 @@
-// Serves web/ on http://localhost:8080 for development in a desktop browser.
+// Serves web/ on http://localhost:8080, or on the port in PORT, for development in a desktop
+// browser and for the integration tests.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
