@@ -34,16 +34,17 @@ body { font: 400 15px/1.5 var(--font); font-feature-settings: 'cv11'; -webkit-fo
 .muted { color: var(--muted); }
 .caption { font-size: 11.5px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
 
-#app { display: flex; flex-direction: column; height: 100dvh; max-width: 520px; margin: 0 auto; }
+#app { display: flex; flex-direction: column; height: 100dvh; max-width: 520px; margin: 0 auto; overflow: hidden; container-type: inline-size; }
 header { display: flex; flex: none; align-items: center; gap: 4px; min-height: 56px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); }
 h1 { flex: 1; margin: 0 8px; overflow: hidden; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; text-overflow: ellipsis; }
 .mark { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-right: 10px; border-radius: 7px; background: var(--ink); color: var(--flame); font-size: 19px; line-height: 1; vertical-align: middle; }
-.scroll { flex: 1; overflow-y: auto; padding: 10px 12px; }
+.scroll { flex: 1 1 0; overflow-y: auto; padding: 10px 12px; }
+.opening .scroll { min-height: 96px; }
 footer, .controls { display: flex; flex: none; gap: 8px; padding: 8px 12px; }
 footer { padding-bottom: 12px; border-top: 1px solid var(--line-soft); }
 footer button, .controls button { flex: 1; }
 
-button, .button {
+button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--card); box-shadow: var(--shadow-sm); color: var(--ink);
@@ -61,7 +62,7 @@ button.danger { color: var(--bad); }
 .card { display: flex; align-items: center; padding-right: 4px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); box-shadow: var(--shadow-sm); }
 .card .open { flex: 1; min-width: 0; min-height: 68px; flex-direction: column; align-items: stretch; gap: 4px; padding: 10px 14px; border: 0; background: transparent; box-shadow: none; text-align: left; }
 .name { overflow: hidden; font-size: 16px; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; }
-.meta { color: var(--muted); font-size: 13.5px; font-weight: 400; }
+.meta { color: var(--muted); font-size: 13.5px; font-weight: 400; line-height: 1.35; white-space: normal; }
 .dot { display: inline-block; width: 11px; height: 11px; margin-right: 8px; border: 1px solid var(--line); border-radius: 50%; }
 .dot.white { background: var(--ink); }
 .dot.black { background: #111; }
@@ -84,10 +85,19 @@ textarea { padding: 12px; font: 13px/1.6 ui-monospace, monospace; resize: vertic
 .choice input:checked + span { border-color: var(--flame); background: var(--flame-soft); }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .error { color: var(--bad); }
-.error:empty { display: none; }
+.error:empty, .warning:empty { display: none; }
+.warning { color: var(--flame); }
+.meta .warning { display: block; }
 
-/* Board */
-.board { flex: none; width: 100%; aspect-ratio: 1; }
+/* Board: full width, unless a short screen needs room below it; then it shrinks, but not below 280px.
+   Its size depends only on the screen (and Stockfish being on), so it stays put from move to move.
+   --below is the room kept under the board: header 56 + controls 64 + a two-line comment 72 + two
+   rows of moves 96; with Stockfish also the eval bar 8 + three lines 88; in a drill, header 56 + 160. */
+.opening { --below: 288px; }
+.opening.engine { --below: 384px; }
+.drill { --below: 216px; }
+.board, .eval { flex: none; align-self: center; width: min(100cqw, max(280px, 100dvh - var(--below))); }
+.board { aspect-ratio: 1; }
 cg-board { background: repeating-conic-gradient(var(--sq-dark) 0 25%, var(--sq-light) 0 50%) 0 0 / 25% 25%; }
 cg-board square.last-move { background-color: rgba(235, 94, 40, 0.3); }
 cg-board square.selected { background-color: rgba(235, 94, 40, 0.45); }
@@ -99,11 +109,12 @@ cg-board square.check { background: radial-gradient(ellipse at center, rgba(235,
 .cg-wrap coords.files coord { padding-right: 3px; }
 .board.wrong::after { content: ''; position: absolute; inset: 0; z-index: 3; background: rgba(179, 38, 30, 0.5); pointer-events: none; animation: fade 0.6s forwards; }
 @keyframes fade { to { opacity: 0; } }
-.eval { flex: none; height: 8px; background: #403d39; }
+.eval { height: 8px; background: #403d39; }
 .eval-fill { width: 50%; height: 100%; background: #fffcf2; transition: width 0.45s ease; }
 
 /* Opening */
-.info { flex: none; padding: 0 12px; }
+/* What doesn't fit (a long comment, a scratch line) scrolls here, so the move list keeps two rows. */
+.info { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 0 12px; }
 .comment { max-height: 6.8em; margin: 0 0 8px; padding: 8px 12px; overflow-y: auto; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); color: var(--muted); font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
 .comment:empty { display: none; }
 .switch { display: flex; align-items: center; gap: 10px; min-height: 48px; padding-right: 6px; color: var(--muted); font-size: 13.5px; font-weight: 550; }
@@ -113,24 +124,24 @@ cg-board square.check { background: radial-gradient(ellipse at center, rgba(235,
 .switch input:checked::after { transform: translateX(16px); }
 .engine-lines { margin-bottom: 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); font-size: 13px; }
 .engine-lines:empty { display: none; }
-.engine-lines:not(:empty) { min-height: 92px; }
+.engine-lines:not(:empty) { min-height: 80px; }
 .engine-lines p { margin: 0; padding: 5px 10px; }
-.line { display: flex; align-items: baseline; gap: 10px; padding: 5px 10px; white-space: nowrap; }
+.line { display: flex; align-items: baseline; gap: 10px; padding: 3px 10px; white-space: nowrap; }
 .line + .line { border-top: 1px solid var(--line-soft); }
 .score { min-width: 3.4em; font-weight: 650; font-variant-numeric: tabular-nums; }
 .pv { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; }
 .depth { color: var(--muted); font-size: 12px; }
-.scratch { margin-bottom: 8px; padding: 2px 8px; border: 1px dashed var(--line); border-radius: 8px; }
+.scratch { max-height: 84px; margin-bottom: 8px; padding: 2px 8px; overflow-y: auto; border: 1px dashed var(--line); border-radius: 8px; }
 .scratch:empty { display: none; }
 .scratch .caption { margin-right: 6px; }
 .moves { font-size: 15px; font-weight: 500; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .move { min-height: 38px; padding: 0 5px; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--muted); font: inherit; }
 .move.mine { color: var(--ink); font-weight: 650; }
 .move.active { background: var(--flame); color: var(--paper); }
+.move.left-from { box-shadow: inset 0 0 0 2px var(--flame); }
 .move .num { margin-right: -4px; font-weight: 400; }
-.moves > .variation { display: block; margin: 4px 0 6px; padding-left: 12px; border-left: 2px solid var(--line-soft); font-size: 14px; }
-.variation .variation::before { content: '('; color: var(--muted); }
-.variation .variation::after { content: ')'; color: var(--muted); }
+.glyphs { margin-left: -7px; }
+.variation { display: block; margin: 4px 0 6px; padding-left: 10px; border-left: 2px solid var(--line-soft); font-size: 14px; }
 
 /* Drill */
 .status { min-height: 1.5em; margin: 4px 0 10px; font-size: 17px; font-weight: 650; }

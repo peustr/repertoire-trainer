@@ -13,8 +13,14 @@ export const positionKey = fen => fen.split(' ').slice(0, 4).join(' ');
 export const position = fen => Chess.fromSetup(parseFen(fen).unwrap()).unwrap();
 export const dests = fen => chessgroundDests(position(fen));
 
-// A node is { san, move: [from, to] as chessground squares, fen, ply, comment, children, parent }.
-export const newNode = (parent, played) => ({ ...played, ply: parent.ply + 1, comment: '', children: [], parent });
+// A node is { san, move: [from, to] as chessground squares, fen, ply, comment, glyphs, children, parent }.
+export const newNode = (parent, played) => ({ ...played, ply: parent.ply + 1, comment: '', glyphs: [], children: [], parent });
+
+// "Checkmate" or "Stalemate" when the side to move has no legal move, else ''.
+export function gameEnd(fen) {
+  const pos = position(fen);
+  return pos.isCheckmate() ? 'Checkmate' : pos.isStalemate() ? 'Stalemate' : '';
+}
 
 // Plays a chessops move from a FEN and describes the result.
 function play(fen, move) {
@@ -38,30 +44,51 @@ export function boardMove(fen, from, to) {
 export const findChild = (node, played, from, to) =>
   node.children.find(c => c.fen === played.fen) || node.children.find(c => c.move[0] === from && c.move[1] === to);
 
+// Symbols for the PGN's numeric annotation glyphs ($1 is "!"); the rarer ones are not shown.
+const GLYPHS = { 1: '!', 2: '?', 3: '!!', 4: '??', 5: '!?', 6: '?!', 7: '□', 10: '=', 13: '∞', 14: '⩲', 15: '⩱', 16: '±', 17: '∓', 18: '+−', 19: '−+' };
+
 const cleanComment = parts => (parts || []).map(c => c.replace(/\[%[^\]]*\]/g, '').trim()).filter(Boolean).join(' ');
 
-// Merges every game of the PGN that starts from the initial position into one tree.
+// A whole word that the PGN reader takes as a move (or a move with its annotations).
+const MOVE_WORD = /^(?:[NBKRQ]?[a-h]?[1-8]?[-x]?[a-h][1-8](?:=?[nbrqkNBRQK])?|[pnbrqkPNBRQK]?@[a-h][1-8]|[O0o][-–—][O0o](?:[-–—][O0o])?|Z0)[+#]?[?!]*(?:\$\d+)?$/;
+
+// Words in the move text that look like moves but that the PGN reader skips silently, such as "Nf9".
+const strayMoves = text => text.replace(/^\uFEFF/, '').replace(/\{[^}]*\}|;.*|^\s*[[%].*/gm, ' ')
+  .split(/[\s()]+/).map(word => word.replace(/^\d+\.+/, ''))
+  .filter(word => /[a-z]/i.test(word) && /\d/.test(word) && !MOVE_WORD.test(word));
+
+// Merges every game of the PGN that starts from the initial position into one tree. The root also
+// records what is left out: `unread` lists the moves that are illegal or unreadable (the lines
+// through them stop there), and `otherStarts` counts the games that start from another position.
 export function parseRepertoire(text) {
-  const root = { fen: START, ply: 0, comment: '', children: [], parent: null };
+  const root = { fen: START, ply: 0, comment: '', children: [], parent: null, unread: [], otherStarts: 0 };
   for (const game of parsePgn(text)) {
     const start = startingPosition(game.headers);
-    if (start.isErr || positionKey(makeFen(start.value.toSetup())) !== positionKey(START)) continue;
+    if (start.isErr || positionKey(makeFen(start.value.toSetup())) !== positionKey(START)) {
+      root.otherStarts++;
+      continue;
+    }
     if (!root.comment) root.comment = cleanComment(game.comments);
-    addMoves(root, game.moves);
+    addMoves(root, game.moves, root.unread);
   }
+  root.unread = [...new Set([...root.unread, ...strayMoves(text)])];
   return root;
 }
 
-function addMoves(node, pgnNode) {
+function addMoves(node, pgnNode, unread) {
   for (const child of pgnNode.children) {
     const move = parseSan(position(node.fen), child.data.san);
-    if (!move) continue;
+    if (!move) {
+      unread.push(`${moveNumber(node.ply + 1, true)} ${child.data.san}`);
+      continue;
+    }
     const played = play(node.fen, move);
     let next = node.children.find(c => c.fen === played.fen);
     if (!next) node.children.push(next = newNode(node, played));
     const comment = cleanComment([...(child.data.startingComments || []), ...(child.data.comments || [])]);
     if (comment && !next.comment.includes(comment)) next.comment = (next.comment + ' ' + comment).trim();
-    addMoves(next, child);
+    for (const glyph of (child.data.nags || []).map(n => GLYPHS[n])) if (glyph && !next.glyphs.includes(glyph)) next.glyphs.push(glyph);
+    addMoves(next, child, unread);
   }
 }
 

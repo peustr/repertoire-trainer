@@ -16,7 +16,7 @@ android {
     }
 
     // The web app, with the libraries copied in by `npm run vendor`, is served from the APK's assets.
-    sourceSets["main"].assets.srcDir("../../web")
+    sourceSets["main"].assets.directories.add("../../web")
 
     // The release key comes from the environment (GitHub Actions secrets), never from the repository.
     signingConfigs {

@@ -5,7 +5,7 @@ import { back, h, icon, makeBoard } from './ui.js';
 
 export function renderDrill(root, id) {
   const opening = store.get(id);
-  if (!opening) return back();
+  if (!opening) return location.replace('#/');
   const tree = parseRepertoire(opening.pgn);
   const todo = lines(tree);
   const repertoire = movesByPosition(tree);
@@ -65,8 +65,8 @@ export function renderDrill(root, id) {
       mistake = true;
       board.flash();
       status.textContent = 'Not this move. Try again.';
-      showMove.hidden = false;
     }
+    showMove.hidden = false;
     board.show(node, true, arrow ? arrowShape() : []);
   }
 

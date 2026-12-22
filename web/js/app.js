@@ -2,6 +2,7 @@
 import { renderDrill } from './drill.js';
 import { renderLibrary } from './library.js';
 import { renderOpening } from './opening.js';
+import { back } from './ui.js';
 
 const pages = { opening: renderOpening, drill: renderDrill };
 const app = document.getElementById('app');
@@ -20,7 +21,7 @@ function route() {
 window.appBack = () => {
   const dialog = document.querySelector('dialog[open]');
   if (dialog) dialog.close();
-  else if (app.className !== 'library') history.back();
+  else if (app.className !== 'library') back();
   else return false;
   return true;
 };

@@ -3,9 +3,9 @@
 Repertoire Trainer is a small, offline Android chess opening trainer. One Kotlin activity (`android/`) hosts a WebView that serves the web app in `web/` from the APK's assets through `WebViewAssetLoader`.
 
 ## Scope
-- Library: openings (name, colour, raw PGN) kept in localStorage. Add from a .pgn file or pasted PGN (several games merge into one move tree), rename, and delete after an in-page confirmation.
-- Opening view: board, back, forward and flip, the PGN comment for the current move, and a move list with variations. Any legal move can be played to explore; moves not in the PGN form a temporary scratch line. A Stockfish toggle shows an eval bar and the top 3 lines in SAN with their depth.
-- Drill ("Train"): every line (start to leaf) in PGN order, each from move 1. The app plays the opponent, the user plays from memory. A wrong move snaps back with a red flash and offers "Show move". Another repertoire move is pointed out, not counted as a mistake. A summary closes the drill.
+- Library: openings (name, colour, raw PGN) kept in localStorage. Add from a .pgn file or pasted PGN (several games merge into one move tree; moves and games that can't be read are reported), rename, and delete after an in-page confirmation.
+- Opening view: board, back, forward and flip, the PGN comment for the current move, and a move list with variations and annotation symbols. Any legal move can be played to explore; moves not in the PGN form a temporary scratch line. A Stockfish toggle shows an eval bar and the top 3 lines in SAN with their depth.
+- Drill ("Train"): every line (start to leaf) in PGN order, each from move 1. The app plays the opponent, the user plays from memory. A wrong move snaps back with a red flash and offers "Show move". Another repertoire move is pointed out (with "Show move"), not counted as a mistake. A summary closes the drill.
 - Out of scope: spaced repetition, stats or history, accounts or sync, anything online, puzzles, sparring or playing the engine, PGN editing or export, settings, themes, sounds, "Train from here".
 
 ## Rules

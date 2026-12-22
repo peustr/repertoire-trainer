@@ -50,8 +50,17 @@ export function confirmDialog(text, okLabel) {
   });
 }
 
-export const go = path => { location.hash = '#/' + path; };
-export const back = () => history.back();
+// Pages opened with go() are marked, so back() returns to them; a page reached another way (a typed
+// address) goes back to its parent instead: a drill to its opening, an opening to the library.
+export function go(path) {
+  history.pushState({ fromApp: true }, '', '#/' + path);
+  dispatchEvent(new HashChangeEvent('hashchange'));
+}
+export function back() {
+  const [page, id] = location.hash.slice(2).split('/');
+  if (history.state?.fromApp) history.back();
+  else location.replace(page === 'drill' ? '#/opening/' + id : '#/');
+}
 
 // A chessground board. show(node, movable, shapes) puts a tree node's position on it.
 export function makeBoard(el, orientation, onMove) {

@@ -1,5 +1,5 @@
 // Opening page: board, move list with variations, comments, free exploration and Stockfish.
-import { boardMove, findChild, mainline, moveNumber, newNode, parseRepertoire, sanLine } from './chess.js';
+import { boardMove, findChild, gameEnd, mainline, moveNumber, newNode, parseRepertoire, sanLine } from './chess.js';
 import * as engine from './engine.js';
 import * as store from './store.js';
 import { back, go, h, icon, makeBoard } from './ui.js';
@@ -9,7 +9,7 @@ const lastViewed = new Map(); // opening id → child indices from the start to 
 
 export function renderOpening(root, id) {
   const opening = store.get(id);
-  if (!opening) return go('');
+  if (!opening) return location.replace('#/');
   const tree = parseRepertoire(opening.pgn);
 
   // `path` is the line on show, from the start position; scratch moves (not in the PGN) end it.
@@ -34,13 +34,15 @@ export function renderOpening(root, id) {
   const engineLines = h('div.engine-lines');
   const scratch = h('div.scratch');
   const moves = h('div.moves');
+  const list = h('div.scroll', {}, moves);
   const step = delta => { index = Math.max(0, Math.min(path.length - 1, index + delta)); update(); };
 
   const moveEls = new Map();
   const moveButton = (node, forceNumber, onclick) => {
     const number = moveNumber(node.ply, forceNumber);
     const mine = (node.ply % 2 === 1) === (opening.colour === 'white');
-    return h(mine ? 'button.move.mine' : 'button.move', { onclick }, number && h('span.num', {}, number), node.san);
+    return h(mine ? 'button.move.mine' : 'button.move', { onclick },
+      number && h('span.num', {}, number), node.san, node.glyphs.length > 0 && h('span.glyphs', {}, node.glyphs.join('')));
   };
   const treeMove = (node, forceNumber) => {
     const el = moveButton(node, forceNumber, () => { jumpTo(node); update(); });
@@ -70,10 +72,10 @@ export function renderOpening(root, id) {
     h('div.controls', {},
       h('button', { 'aria-label': 'Flip board', onclick: () => board.cg.toggleOrientation() }, icon('flip')),
       h('button', { 'aria-label': 'Previous move', onclick: () => step(-1) }, icon('back')),
-      h('button', { 'aria-label': 'Next move', onclick: () => step(1) }, icon('next'))),
+      h('button', { 'aria-label': 'Next move', onclick: () => step(1) }, icon('next')),
+      h('button.primary', { onclick: () => go('drill/' + id) }, 'Train')),
     h('div.info', {}, comment, engineLines, scratch),
-    h('div.scroll', {}, moves),
-    h('footer', {}, h('button.primary', { onclick: () => go('drill/' + id) }, 'Train')),
+    list,
   );
 
   function onMove(from, to) {
@@ -91,23 +93,31 @@ export function renderOpening(root, id) {
     const node = path[index];
     board.show(node, true);
     comment.textContent = node.comment;
-    for (const [n, el] of moveEls) el.classList.toggle('active', n === node);
+    // In a scratch line, the PGN move it leaves from is outlined.
+    let anchor = node;
+    while (anchor.scratch) anchor = anchor.parent;
+    for (const [n, el] of moveEls) {
+      el.classList.toggle('active', n === node);
+      el.classList.toggle('left-from', n === anchor && n !== node);
+    }
     const scratchMoves = path.filter(n => n.scratch);
     scratch.replaceChildren(...(scratchMoves.length ? [h('span.caption', {}, 'Not in the PGN'), ...scratchMoves.map((n, i) => {
       const el = moveButton(n, i === 0, () => { index = path.indexOf(n); update(); });
       el.classList.toggle('active', n === node);
       return el;
     })] : []));
-    let anchor = node;
-    while (anchor.scratch) anchor = anchor.parent;
     const indices = [];
     for (let n = anchor; n.parent; n = n.parent) indices.unshift(n.parent.children.indexOf(n));
     lastViewed.set(id, indices);
 
+    const end = gameEnd(node.fen);
     evalBar.hidden = !engineOn;
-    engineLines.replaceChildren(...(engineOn ? [h('p.muted', {}, 'Analysing…')] : []));
-    moveEls.get(node)?.scrollIntoView({ block: 'nearest' });
-    if (!engineOn) return engine.stop();
+    root.classList.toggle('engine', engineOn); // keeps room for the eval bar and lines (style.css)
+    engineLines.replaceChildren(...(engineOn ? [h('p.muted', {}, end || 'Analysing…')] : []));
+    keepInView(list, moveEls.get(anchor));
+    keepInView(scratch, scratch.querySelector('.active'));
+    if (end) evalFill.style.width = end === 'Stalemate' ? '50%' : node.fen.includes(' w ') ? '0%' : '100%';
+    if (!engineOn || end) return engine.stop();
     engine.analyse(node.fen, found => {
       if (!found) return engineLines.replaceChildren(h('p.muted', {}, 'Stockfish could not start.'));
       evalFill.style.width = whiteShare(found[0]) + '%';
@@ -120,6 +130,14 @@ export function renderOpening(root, id) {
 
   update();
   return () => engine.stop();
+}
+
+// Scrolls a box (and nothing around it) to show one of its children, centring it if it was out of view.
+function keepInView(box, el) {
+  if (!el) return;
+  const outer = box.getBoundingClientRect();
+  const inner = el.getBoundingClientRect();
+  if (inner.top < outer.top || inner.bottom > outer.bottom) box.scrollTop += inner.top - outer.top - (outer.height - inner.height) / 2;
 }
 
 // How much of the eval bar is White's, from the winning chances of a score.
