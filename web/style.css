@@ -28,13 +28,14 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; overflow: hidden; background: var(--paper); color: var(--ink); }
-body { font: 400 15px/1.5 var(--font); font-feature-settings: 'cv11'; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; margin: 0; background: var(--paper); color: var(--ink); }
+body { font: 400 15px/1.5 var(--font); font-feature-settings: 'cv11'; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; user-select: none; }
 [hidden] { display: none !important; }
 .muted { color: var(--muted); }
 .caption { font-size: 11.5px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
 
-#app { display: flex; flex-direction: column; height: 100dvh; max-width: 520px; margin: 0 auto; overflow: hidden; container-type: inline-size; }
+/* In a window too short for the smallest board and what must show under it (split screen), the page scrolls. */
+#app { display: flex; flex-direction: column; height: max(100dvh, 280px + var(--least, 0px)); max-width: 520px; margin: 0 auto; overflow: hidden; container-type: inline-size; }
 header { display: flex; flex: none; align-items: center; gap: 4px; min-height: 56px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); }
 h1 { flex: 1; margin: 0 8px; overflow: hidden; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; text-overflow: ellipsis; }
 .mark { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-right: 10px; border-radius: 7px; background: var(--ink); color: var(--flame); font-size: 19px; line-height: 1; vertical-align: middle; }
@@ -75,7 +76,7 @@ dialog form, .field { display: flex; flex-direction: column; gap: 12px; }
 .field { gap: 6px; }
 dialog h2 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
 dialog p { margin: 0; color: var(--muted); }
-input, textarea { width: 100%; min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: inherit; font: inherit; }
+input, textarea { width: 100%; min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: inherit; font: inherit; user-select: text; }
 textarea { padding: 12px; font: 13px/1.6 ui-monospace, monospace; resize: vertical; }
 :focus-visible { outline: 2px solid var(--flame); outline-offset: 2px; }
 .choices { display: flex; gap: 8px; }
@@ -93,10 +94,13 @@ textarea { padding: 12px; font: 13px/1.6 ui-monospace, monospace; resize: vertic
    Its size depends only on the screen (and Stockfish being on), so it stays put from move to move.
    --below is the room kept under the board: header 56 + controls 64 + a two-line comment 72 + two
    rows of moves 96; with Stockfish also the eval bar 8 + three lines 72; in a drill, header 56 + the
-   status 50, "Show move" 58 and a two-line comment 76. */
-.opening { --below: 288px; }
-.opening.engine { --below: 368px; }
-.drill { --below: 240px; }
+   status 50, "Show move" 58 and a two-line comment 76.
+   --least is what must stay in view under the smallest board (#app): header 56 + controls 64 + two rows
+   of moves 96, with Stockfish also the eval bar 8 + three lines 64; in a drill, header 56 + the panel's
+   padding 20 + the status 40 + "Show move" 58. */
+.opening { --below: 288px; --least: 216px; }
+.opening.engine { --below: 368px; --least: 288px; }
+.drill { --below: 240px; --least: 174px; }
 .board, .eval { flex: none; align-self: center; width: min(100cqw, max(280px, 100dvh - var(--below))); }
 .board { aspect-ratio: 1; }
 cg-board { background: repeating-conic-gradient(var(--sq-dark) 0 25%, var(--sq-light) 0 50%) 0 0 / 25% 25%; }

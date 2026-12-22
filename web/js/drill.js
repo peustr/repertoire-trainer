@@ -1,7 +1,7 @@
 // Drill page: runs each line from move 1; the app plays the opponent, the user plays from memory.
 import { boardMove, lines, moveNumber, movesByPosition, positionKey, repertoire } from './chess.js';
 import * as store from './store.js';
-import { back, h, icon, makeBoard } from './ui.js';
+import { back, h, icon, makeBoard, note } from './ui.js';
 
 export function renderDrill(root, id) {
   const opening = store.get(id);
@@ -21,8 +21,9 @@ export function renderDrill(root, id) {
   const panel = h('div.scroll', {}, status, showMove, comment);
   root.append(h('header', {}, h('button.icon-button', { 'aria-label': 'Back', onclick: back }, icon('back')), title), boardEl, panel);
 
-  let lineIndex = 0;
-  let withMistakes = 0;
+  // A restarted app takes up the line it was on, from move 1.
+  let lineIndex = history.state?.line || 0;
+  let withMistakes = history.state?.mistakes || 0;
   let line, step, node, mistake, arrow, timer;
   const arrowShape = () => [{ orig: line[step].move[0], dest: line[step].move[1], brush: 'green' }];
 
@@ -32,6 +33,7 @@ export function renderDrill(root, id) {
     node = tree;
     mistake = false;
     title.textContent = `Line ${lineIndex + 1} of ${todo.length}`;
+    note({ line: lineIndex, mistakes: withMistakes });
     comment.textContent = tree.comment;
     proceed();
   }
@@ -78,6 +80,7 @@ export function renderDrill(root, id) {
   }
 
   function finish() {
+    note({ line: todo.length, mistakes: withMistakes });
     title.textContent = 'Training complete';
     boardEl.remove();
     panel.replaceChildren(h('div.summary', {},
@@ -86,7 +89,7 @@ export function renderDrill(root, id) {
       h('button.primary', { onclick: back }, 'Back to opening')));
   }
 
-  if (todo.length) startLine();
+  if (lineIndex < todo.length) startLine();
   else finish();
   return () => clearTimeout(timer);
 }

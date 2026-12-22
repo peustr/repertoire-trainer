@@ -56,6 +56,9 @@ export function go(path) {
   history.pushState({ fromApp: true }, '', '#/' + path);
   dispatchEvent(new HashChangeEvent('hashchange'));
 }
+// Notes a page's progress in its history entry, which the app keeps when Android restarts it.
+export const note = data => history.replaceState({ ...history.state, ...data }, '');
+
 export function back() {
   const [page, id] = location.hash.slice(2).split('/');
   if (history.state?.fromApp) history.back();

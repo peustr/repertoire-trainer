@@ -21,6 +21,8 @@ export function renderLibrary(root) {
       h('button.icon-button', { 'aria-label': 'Rename', onclick: () => rename(opening, draw) }, icon('edit')),
       h('button.icon-button', { 'aria-label': 'Delete', onclick: () => remove(opening, draw) }, icon('trash')));
   };
+  // A file chosen just before Android restarted the app arrives here once the page has loaded (MainActivity.kt).
+  window.appOpenFile = (base64, fileName) => addOpening(draw, new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], fileName));
   draw();
   root.append(
     h('header', {}, h('h1', {}, h('span.mark', {}, '♞'), 'Openings')),
@@ -65,7 +67,7 @@ async function readText(file) {
   }
 }
 
-function addOpening(done) {
+function addOpening(done, chosen) {
   const name = nameField('');
   const pgn = h('textarea', { rows: 6, placeholder: '…or paste PGN here', oninput: () => checkPgn() });
   const warning = h('p.warning');
@@ -77,17 +79,19 @@ function addOpening(done) {
     clearTimeout(pause);
     pause = setTimeout(() => { warning.textContent = pgn.value.trim() ? leftOut(parseRepertoire(pgn.value), true) : ''; }, 300);
   };
+  const load = async picked => {
+    pgn.value = await readText(picked);
+    name.value = picked.name.replace(/\.[^.]*$/, '');
+    name.check();
+    checkPgn();
+  };
   const file = h('input', {
     type: 'file',
     hidden: true,
-    onchange: async () => {
-      const chosen = file.files[0];
-      if (!chosen) return;
+    onchange: () => {
+      const picked = file.files[0];
       file.value = ''; // so that choosing the same file again reads it again
-      pgn.value = await readText(chosen);
-      name.value = chosen.name.replace(/\.[^.]*$/, '');
-      name.check();
-      checkPgn();
+      if (picked) load(picked);
     },
   });
   const colour = value => h('label.choice', {},
@@ -102,6 +106,7 @@ function addOpening(done) {
     error,
     h('div.actions', {}, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), h('button.primary', {}, 'Add')),
   );
+  if (chosen) load(chosen);
   dialog.querySelector('form').addEventListener('submit', e => {
     if (!repertoire(pgn.value).children.length) {
       e.preventDefault();

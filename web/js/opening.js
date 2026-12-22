@@ -2,7 +2,7 @@
 import { boardMove, findChild, gameEnd, mainline, moveNumber, newNode, repertoire, sanLine } from './chess.js';
 import * as engine from './engine.js';
 import * as store from './store.js';
-import { back, go, h, icon, makeBoard } from './ui.js';
+import { back, go, h, icon, makeBoard, note } from './ui.js';
 
 let engineOn = false;
 const lastViewed = new Map(); // opening id → child indices from the start to the last tree node shown
@@ -21,12 +21,16 @@ export function renderOpening(root, id) {
     path = [...before, ...mainline(node)];
     index = before.length - 1;
   };
+  // A restarted app finds the position, Stockfish and the flip in the page's history entry.
+  const saved = history.state || {};
+  if (saved.engine !== undefined) engineOn = saved.engine;
   let start = tree;
-  for (const i of lastViewed.get(id) || []) start = start.children[i] || start;
+  for (const i of saved.at || lastViewed.get(id) || []) start = start.children[i] || start;
   jumpTo(start);
 
   const boardEl = h('div.board');
   const board = makeBoard(boardEl, opening.colour, onMove);
+  if (saved.flipped) board.cg.toggleOrientation();
   const evalFill = h('div.eval-fill');
   const evalBar = h('div.eval', { hidden: true }, evalFill);
   const comment = h('p.comment');
@@ -70,13 +74,18 @@ export function renderOpening(root, id) {
       h('label.switch', {}, 'Stockfish', toggle)),
     boardEl, evalBar,
     h('div.controls', {},
-      h('button', { 'aria-label': 'Flip board', onclick: () => board.cg.toggleOrientation() }, icon('flip')),
+      h('button', { 'aria-label': 'Flip board', onclick: flip }, icon('flip')),
       h('button', { 'aria-label': 'Previous move', onclick: () => step(-1) }, icon('back')),
       h('button', { 'aria-label': 'Next move', onclick: () => step(1) }, icon('next')),
       h('button.primary', { onclick: () => go('drill/' + id) }, 'Train')),
     h('div.info', {}, engineLines, comment, scratch),
     list,
   );
+
+  function flip() {
+    board.cg.toggleOrientation();
+    note({ flipped: board.cg.state.orientation !== opening.colour });
+  }
 
   function onMove(from, to) {
     const node = path[index];
@@ -108,6 +117,7 @@ export function renderOpening(root, id) {
     const indices = [];
     for (let n = anchor; n.parent; n = n.parent) indices.unshift(n.parent.children.indexOf(n));
     lastViewed.set(id, indices);
+    note({ at: indices, engine: engineOn });
 
     const end = gameEnd(node.fen);
     evalBar.hidden = !engineOn;

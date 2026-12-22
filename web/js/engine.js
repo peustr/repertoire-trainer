@@ -6,6 +6,7 @@ let next = null; // the position to search once the engine is free
 let current = null;
 let lines = [];
 let listener = null;
+let resume = null; // the position whose search stopped when the app went out of sight
 
 // Calls onUpdate(lines) as the search deepens; each line is { depth, cp | mate (White's view), pv }.
 export function analyse(fen, onUpdate) {
@@ -19,8 +20,22 @@ export function analyse(fen, onUpdate) {
 export function stop() {
   listener = null;
   next = null;
+  resume = null;
   if (searching) worker.postMessage('stop');
 }
+
+// A search stops while the app is out of sight, and starts again when it is back.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && searching) {
+    resume = next || current;
+    next = null;
+    worker.postMessage('stop');
+  } else if (!document.hidden && resume) {
+    const fen = resume;
+    resume = null;
+    analyse(fen, listener);
+  }
+});
 
 function start() {
   worker = new Worker('vendor/stockfish/stockfish-19-lite-single.js');
