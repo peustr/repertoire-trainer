@@ -22,6 +22,8 @@ import {
   pageHeader,
   pageState,
   savePageState,
+  showComment,
+  trySaving,
 } from './ui.js';
 
 // While the app runs, Stockfish stays on or off from one opening to the next, and each opening
@@ -67,6 +69,7 @@ export function renderOpening(root, opening, tree) {
   const engineLines = h('div.engine-lines');
   const comment = h('p.comment');
   const scratch = h('div.scratch');
+  const info = h('div.info', {}, engineLines, comment, scratch);
   const moves = h('div.moves');
   const moveList = h('div.scroll', {}, moves);
 
@@ -126,7 +129,7 @@ export function renderOpening(root, opening, tree) {
       h('button', { 'aria-label': 'Next move', onclick: () => moveCursor(1) }, icon('next')),
       h('button.primary', { onclick: () => openPage('drill/' + opening.id) }, 'Train'),
     ),
-    h('div.panel', {}, h('div.info', {}, engineLines, comment, scratch), moveList),
+    h('div.panel', {}, info, moveList),
   );
 
   function moveCursor(delta) {
@@ -160,7 +163,7 @@ export function renderOpening(root, opening, tree) {
   function update() {
     const node = line[cursor];
     board.show(node, { movable: true });
-    comment.textContent = node.comment;
+    showComment(comment, node.comment);
     analyse(node);
     remember(markMoves(node));
   }
@@ -189,7 +192,11 @@ export function renderOpening(root, opening, tree) {
       scratch.append(h('span.caption', {}, 'Not in the PGN'), ...buttons);
     }
     keepInView(moveList, moveButtons.get(lastTreeNode));
-    keepInView(scratch, scratch.querySelector('.active'));
+    // The scratch line scrolls, and on a very short screen so does the box around it (style.css,
+    // .info).
+    const scratchMove = scratch.querySelector('.active');
+    keepInView(scratch, scratchMove);
+    keepInView(info, scratchMove);
     return lastTreeNode;
   }
 
@@ -247,11 +254,13 @@ export function renderOpening(root, opening, tree) {
       );
       return h('label.field', {}, h('span.caption', {}, label), h('select', { name }, options));
     };
+    const error = h('p.error');
     const dialog = openDialog(
       h('h2', {}, 'Stockfish settings'),
       choice('Depth', 'depth', [12, 14, 16, 18, 20, 22, 24, 26, 28, 30]),
       choice('Lines', 'lines', [1, 2, 3, 4, 5]),
       choice('Memory', 'memory', [16, 32, 64, 128, 256], ' MB'),
+      error,
       h(
         'div.actions',
         {},
@@ -260,13 +269,18 @@ export function renderOpening(root, opening, tree) {
       ),
     );
     const form = dialog.querySelector('form');
-    form.addEventListener('submit', () => {
+    form.addEventListener('submit', event => {
       const values = new FormData(form);
-      store.saveEngineSettings({
+      const settings = {
         depth: Number(values.get('depth')),
         lines: Number(values.get('lines')),
         memory: Number(values.get('memory')),
-      });
+      };
+      const message = 'There is not enough storage space left to save these settings.';
+      if (!trySaving(() => store.saveEngineSettings(settings), error, message)) {
+        event.preventDefault();
+        return;
+      }
       engine.quit();
       update();
     });

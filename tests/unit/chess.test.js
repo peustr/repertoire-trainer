@@ -64,6 +64,19 @@ describe('parseRepertoire', () => {
     expect(nodeAt(tree, 'e4').comment).toBe('Popular');
   });
 
+  test('does not repeat a shared comment when a game adds another of its own', () => {
+    // As in two Lichess chapters that share their comments, the second adding one.
+    const tree = parseRepertoire(
+      pgnOf(
+        '{Intro.} 1. e4 {Best by test.} e5 *',
+        '{Intro.} {More.} 1. e4 {Best by test.} {Fischer agreed.} c5 *',
+      ),
+    );
+
+    expect(tree.comment).toBe('Intro. More.');
+    expect(nodeAt(tree, 'e4').comment).toBe('Best by test. Fischer agreed.');
+  });
+
   test('keeps two different comments even when one is part of the other', () => {
     const tree = parseRepertoire(pgnOf('1. e4 {The main line} *', '1. e4 {main} *'));
 

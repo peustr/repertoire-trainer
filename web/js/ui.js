@@ -48,6 +48,19 @@ export function openDialog(...children) {
   return dialog;
 }
 
+// Saves a change, or shows in `error` why it couldn't be saved: `fullMessage` for a full storage,
+// the one expected reason. Returns whether it was saved.
+export function trySaving(save, error, fullMessage) {
+  try {
+    save();
+    return true;
+  } catch (e) {
+    error.textContent =
+      e.name === 'QuotaExceededError' ? fullMessage : `Could not save: ${e.message}`;
+    return false;
+  }
+}
+
 // Resolves to true if the user confirms.
 export function confirmDialog(text, confirmLabel) {
   return new Promise(resolve => {
@@ -73,6 +86,14 @@ export const pageHeader = (title, ...controls) =>
     title,
     ...controls,
   );
+
+// Shows a comment in its box (which scrolls, style.css) from the first line. The same comment again
+// keeps where the user scrolled it.
+export function showComment(box, text) {
+  if (box.textContent === text) return;
+  box.textContent = text;
+  box.scrollTop = 0;
+}
 
 // Pages opened with openPage() are marked, so goBack() returns to them. A page reached another way
 // (an address typed in a desktop browser) goes back to its parent: a drill to its opening, an
@@ -108,9 +129,11 @@ export function makeBoard(el, orientation, onMove) {
     cg,
 
     // Puts a tree node's position on the board. If `movable`, the side to move can play; `arrow`
-    // is a [from, to] move to draw.
+    // is a [from, to] move to draw. A piece selected by a tap is let go: chessground would keep it
+    // selected, with its moves, in the new position.
     show(node, { movable = false, arrow = null } = {}) {
       const pos = position(node.fen);
+      cg.selectSquare(null);
       cg.set({
         fen: node.fen,
         turnColor: pos.turn,

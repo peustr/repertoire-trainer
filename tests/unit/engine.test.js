@@ -1,6 +1,6 @@
 // engine.js: Stockfish in a Web Worker, which the tests replace with a stand-in (fakeStockfish)
 // that records the commands it gets and answers with lines of Stockfish's output.
-import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import * as store from '../../web/js/store.js';
 import { freshCopy } from './helpers/modules.js';
 import { nextFrame } from './helpers/frame.js';
@@ -10,6 +10,7 @@ const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const AFTER_E4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
 const SEARCH_START = [`position fen ${START}`, 'go depth 20'];
 const SEARCH_AFTER_E4 = [`position fen ${AFTER_E4}`, 'go depth 20'];
+const READY_TIMEOUT_MS = 10_000;
 
 let stockfish;
 let engine;
@@ -64,6 +65,32 @@ describe('starting', () => {
         'go depth 20',
       ]),
     );
+  });
+
+  // A Stockfish whose WebAssembly part fails to load says nothing and raises no error.
+  test('ends a Stockfish not ready in time, and starts a new one for the next position', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const updates = analyse(START);
+
+    vi.advanceTimersByTime(READY_TIMEOUT_MS - 1);
+    expect(updates).toEqual([]);
+    vi.advanceTimersByTime(1);
+
+    expect(updates).toEqual([null]);
+    expect(stockfish.worker.terminated).toBe(true);
+    analyse(START);
+    expect(stockfish.workers).toHaveLength(2);
+  });
+
+  test('keeps a Stockfish that says it is ready', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const updates = analyse(START);
+
+    stockfish.say('readyok');
+    vi.advanceTimersByTime(10 * READY_TIMEOUT_MS);
+
+    expect(updates).toEqual([]);
+    expect(stockfish.worker.terminated).toBe(false);
   });
 });
 
@@ -183,6 +210,35 @@ describe('moving on', () => {
 
     analyse(START);
     expect(stockfish.workers).toHaveLength(2);
+  });
+});
+
+describe('the same position again', () => {
+  test('reports what was found without searching again, during the search or after it', () => {
+    analyse(START);
+    stockfish.say(info(10, { cp: 25, pv: 'e2e4' }));
+    newCommands();
+
+    const during = analyse(START);
+    stockfish.say('bestmove e2e4');
+    const after = analyse(START);
+
+    expect(newCommands()).toEqual([]);
+    const found = [{ depth: 10, cp: 25, pv: ['e2e4'] }];
+    expect(during).toEqual([found]);
+    expect(after).toEqual([found]);
+  });
+
+  test('searches it again when its last search was stopped before the end', () => {
+    analyse(START);
+    stockfish.say(info(10, { cp: 25, pv: 'e2e4' }));
+    engine.stop();
+    stockfish.say('bestmove e2e4');
+    newCommands();
+
+    analyse(START);
+
+    expect(newCommands()).toEqual(SEARCH_START);
   });
 });
 

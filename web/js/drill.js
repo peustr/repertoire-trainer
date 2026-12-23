@@ -1,7 +1,16 @@
 // Drill page: runs every line of an opening from move 1. The app plays the opponent's moves and the
 // user plays their own from memory.
 import { boardMove, lines, moveNumber, movedBy, movesByPosition, positionKey } from './chess.js';
-import { goBack, h, makeBoard, pageHeader, pageState, plural, savePageState } from './ui.js';
+import {
+  goBack,
+  h,
+  makeBoard,
+  pageHeader,
+  pageState,
+  plural,
+  savePageState,
+  showComment,
+} from './ui.js';
 
 const OPPONENT_DELAY_MS = 600; // before the app plays the opponent's move
 const NEXT_LINE_DELAY_MS = 1200; // after a line, before the next one starts
@@ -40,7 +49,7 @@ export function renderDrill(root, opening, tree) {
     madeMistake = false;
     title.textContent = `Line ${lineIndex + 1} of ${drillLines.length}`;
     savePageState({ line: lineIndex, mistakes: linesWithMistakes });
-    comment.textContent = tree.comment;
+    showComment(comment, line.at(-1).introduction); // of the games the line comes from (chess.js)
     nextTurn();
   }
 
@@ -59,7 +68,7 @@ export function renderDrill(root, opening, tree) {
     node = next;
     moveIndex++;
     // A comment stays up, labelled with its move, until a later move has one.
-    if (node.comment) comment.textContent = `${moveNumber(node.ply)} ${node.san}: ${node.comment}`;
+    if (node.comment) showComment(comment, `${moveNumber(node.ply)} ${node.san}: ${node.comment}`);
     nextTurn();
   }
 

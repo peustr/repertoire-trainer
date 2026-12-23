@@ -10,8 +10,12 @@ export { arrows, placement };
 export const placementOf = fen => fen.split(' ')[0];
 
 // The squares with a highlight, such as squaresMarked(board, 'last-move') → ['e2', 'e4'].
+// Chessground hides a highlight it no longer shows, rather than removing it.
 export const squaresMarked = (boardEl, highlight) =>
-  [...boardEl.querySelectorAll(`square.${highlight}`)].map(square => square.cgKey).sort();
+  [...boardEl.querySelectorAll(`square.${highlight}`)]
+    .filter(square => square.style.display !== 'none')
+    .map(square => square.cgKey)
+    .sort();
 
 export const isFlipped = boardEl => boardEl.classList.contains('orientation-black');
 
@@ -27,7 +31,7 @@ export async function expectArrows(boardEl, moves) {
 }
 
 // Taps a square, once chessground has sized the board (in the frame after it makes it).
-async function tapSquare(boardEl, square) {
+export async function tapSquare(boardEl, square) {
   const board = boardEl.querySelector('cg-board');
   while (!board.getBoundingClientRect().width) await nextFrame();
   await userEvent.click(board, { position: squareCentre(boardEl, square) });

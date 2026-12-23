@@ -1,7 +1,7 @@
 // Library page: the list of openings, with add, rename and delete.
 import { parseRepertoire, summarize } from './chess.js';
 import * as store from './store.js';
-import { confirmDialog, h, icon, openDialog, openPage, plural } from './ui.js';
+import { confirmDialog, h, icon, openDialog, openPage, plural, trySaving } from './ui.js';
 
 const COLOUR_NAMES = { white: 'White', black: 'Black' };
 
@@ -99,18 +99,6 @@ function leftOutDetails(tree) {
   return sentences.join(' ');
 }
 
-// Saves a change, or shows why it couldn't be saved; a full storage is the one expected reason.
-function trySaving(save, error, fullMessage) {
-  try {
-    save();
-    return true;
-  } catch (e) {
-    error.textContent =
-      e.name === 'QuotaExceededError' ? fullMessage : `Could not save: ${e.message}`;
-    return false;
-  }
-}
-
 // A blank name is refused with a plain message instead of the browser's own.
 const checkName = input => input.setCustomValidity(input.value.trim() ? '' : 'Enter a name.');
 
@@ -162,12 +150,20 @@ function showAddDialog(done, chosenFile) {
   // The file's name, without its extension, is the opening's name unless the user typed another.
   let fileName = '';
   const load = async file => {
+    let text;
     try {
-      pgn.value = await readText(file);
+      text = await readText(file);
     } catch {
       error.textContent = 'Could not read this file.'; // such as a cloud file, while offline
       return;
     }
+    // A file that isn't text, such as a photo picked by mistake, has NUL characters; a PGN has
+    // none.
+    if (text.includes('\0')) {
+      error.textContent = 'This file is not a PGN.';
+      return;
+    }
+    pgn.value = text;
     if (!name.value.trim() || name.value === fileName) {
       name.value = fileName = file.name.replace(/\.[^.]*$/, '');
       checkName(name);

@@ -1,13 +1,22 @@
 // opening.js: the opening page, with its board, move list, scratch line and Stockfish (replaced by
 // the stand-in of fakeStockfish).
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import * as store from '../../web/js/store.js';
 import { pageState } from '../../web/js/ui.js';
-import { expectPosition, isFlipped, placement, playMove } from './helpers/board.js';
+import {
+  expectPosition,
+  isFlipped,
+  placement,
+  playMove,
+  squaresMarked,
+  tapSquare,
+} from './helpers/board.js';
+import { nextFrame } from './helpers/frame.js';
 import { freshCopy } from './helpers/modules.js';
 import { button, openingOf, showPage } from './helpers/pages.js';
 import { fakeStockfish, info } from './helpers/stockfish.js';
+import { limitStorage, storageUsed } from './helpers/storage.js';
 import { nodeAt } from './helpers/tree.js';
 
 // Its lines: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5; 1. e4 c5 2. Nf3; 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6.
@@ -102,6 +111,23 @@ describe('moving through the opening', () => {
     expect(comment()).toBe('Develops quickly and aims at f7.');
   });
 
+  test('starts a new comment at its top, but keeps the scroll of one that stays', async () => {
+    const long = sentence => Array(40).fill(sentence).join(' ');
+    showOpening(`1. e4 {${long('King pawn.')}} e5 {${long('Symmetry.')}} *`);
+    await button('Next move').click();
+    const box = document.querySelector('.comment');
+    box.scrollTop = box.scrollHeight;
+    const scrolled = box.scrollTop;
+    expect(scrolled).toBeGreaterThan(0);
+
+    await stockfishSwitch().click(); // shows the same position again
+    expect(box.scrollTop).toBe(scrolled);
+    await button('Next move').click();
+
+    expect(comment()).toMatch(/^Symmetry\./);
+    expect(box.scrollTop).toBe(0);
+  });
+
   test('jumps to a tapped move, then steps along the line through it', async () => {
     const { tree, boardEl } = showOpening();
 
@@ -123,6 +149,22 @@ describe('moving through the opening', () => {
     expect(activeMove()).toBe('1...c5');
     expect(scratchMoves()).toEqual([]);
     await expectPosition(boardEl, nodeAt(tree, 'e4 c5'));
+  });
+
+  test('forgets a selected piece when the board shows another position', async () => {
+    const { tree, boardEl } = showOpening();
+    await tapSquare(boardEl, 'g1');
+    await nextFrame();
+    expect(squaresMarked(boardEl, 'selected')).toEqual(['g1']);
+
+    await button('Next move').click();
+    await nextFrame();
+    expect(squaresMarked(boardEl, 'selected')).toEqual([]);
+    await tapMove('e5');
+    await tapSquare(boardEl, 'h3'); // would play Nh3 if the knight were still selected
+
+    await expectPosition(boardEl, nodeAt(tree, 'e4 e5'));
+    expect(scratchMoves()).toEqual([]);
   });
 
   test('flips the board, keeping the flip in the page’s saved state', async () => {
@@ -203,6 +245,47 @@ describe('exploring moves that are not in the PGN', () => {
     expect(scratchMoves()).toEqual([]);
     expect(textOf('.scratch .caption')).toEqual([]);
     expect(activeMove()).toBe('2.Nf3!');
+  });
+
+  // Opens the opening on 1. e4 in a window of the given size, with Stockfish on or off, and plays
+  // 21 moves of knights going out and back, which aren't in the PGN. Returns the last one.
+  async function exploreInWindow(width, height, engineOn, lines) {
+    await page.viewport(width, height);
+    onTestFinished(() => page.viewport(390, 844)); // the size vitest.config.js sets
+    store.saveEngineSettings({ depth: 20, lines, memory: 32 });
+    history.replaceState({ at: [0], engine: engineOn }, '');
+    const { boardEl } = showOpening();
+    const knightMoves = [
+      ['g8', 'f6'],
+      ['g1', 'f3'],
+      ['f6', 'g8'],
+      ['f3', 'g1'],
+    ];
+    for (let i = 0; i < 21; i++) await playMove(boardEl, ...knightMoves[i % 4]);
+    return document.querySelector('.scratch .active');
+  }
+
+  // Phones whose windows, without the system bars, leave the panel little room.
+  test.each([
+    ['5 Stockfish lines', 360, 728, true, 5],
+    ['3 Stockfish lines', 360, 728, true, 3],
+    ['Stockfish off', 360, 640, false, 3],
+  ])('keeps the scratch move on the board in view with %s at %ix%i', async (...args) => {
+    const [, width, height, engineOn, lines] = args;
+    const active = await exploreInWindow(width, height, engineOn, lines);
+
+    expect(active.textContent).toBe('Nf6');
+    expect(isInView(document.querySelector('.scratch'), active)).toBe(true);
+    expect(isInView(document.querySelector('.info'), active)).toBe(true);
+  });
+
+  test('shrinks the scratch line to fit, rather than hide Stockfish’s lines', async () => {
+    const active = await exploreInWindow(360, 728, true, 3);
+
+    const info = document.querySelector('.info');
+    expect(isInView(info, document.querySelector('.engine-lines'))).toBe(true);
+    expect(isInView(document.querySelector('.scratch'), active)).toBe(true);
+    expect(isInView(info, active)).toBe(true);
   });
 });
 
@@ -331,6 +414,22 @@ describe('Stockfish', () => {
     ]);
   });
 
+  test('keeps its lines when the position is shown again, without searching again', async () => {
+    showOpening();
+    await stockfishSwitch().click();
+    stockfish.say(info(12, { cp: 30, pv: 'e2e4' }));
+    await expect.poll(() => engineLines().length).toBe(1);
+    const commandsSent = stockfish.worker.received.length;
+
+    await button('Previous move').click(); // at the start already, while Stockfish searches
+    expect(engineLines()).toEqual([['+0.3', '1. e4', 'd12']]);
+    stockfish.say('bestmove e2e4');
+    await button('Previous move').click(); // and once it has finished
+
+    expect(engineLines()).toEqual([['+0.3', '1. e4', 'd12']]);
+    expect(stockfish.worker.received).toHaveLength(commandsSent);
+  });
+
   test.each([
     ['15 centipawns for White', '+0.2', { cp: 15 }],
     ['15 centipawns for Black', '-0.2', { cp: -15 }],
@@ -449,6 +548,21 @@ describe('Stockfish settings', () => {
 
     expect(store.engineSettings()).toEqual({});
     expect(stockfish.workers).toHaveLength(1);
+    expect(stockfish.worker.terminated).toBe(false);
+  });
+
+  test('stay open, saying so, when storage is too full to save them', async () => {
+    showOpening();
+    await stockfishSwitch().click();
+    limitStorage(storageUsed());
+
+    await button('Stockfish settings').click();
+    await setting('Depth').selectOptions('16');
+    await button('Save').click();
+
+    const message = 'There is not enough storage space left to save these settings.';
+    await expect.element(page.getByText(message)).toBeVisible();
+    expect(store.engineSettings()).toEqual({});
     expect(stockfish.worker.terminated).toBe(false);
   });
 });

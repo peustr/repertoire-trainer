@@ -50,7 +50,8 @@ Workers and WebAssembly don't load from `file://`. It also:
 - keeps the page clear of the system bars, the display cutout and the keyboard;
 - saves the WebView's history when Android restarts the app, so the page comes back where it was;
 - pauses the WebView while the app is out of sight, and destroys it when the activity ends;
-- starts again on the library if Android ends the page's process (to free memory) or it crashes.
+- starts a new page if Android ends the page's process (to free memory) or it crashes: on the
+  library if the app was on screen, where the page was if it was out of sight.
 
 The page and the activity talk through two functions on `window`, set by the web app:
 

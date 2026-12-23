@@ -118,6 +118,22 @@ describe('adding an opening', () => {
     await expect.element(nameField()).toHaveValue('My Sicilian');
   });
 
+  test('refuses a file that is not text, such as a photo picked by mistake', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    // A photo's bytes: a JPEG's first bytes, NUL bytes, and words that happen to read as moves.
+    const photo = new File(
+      [new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]), ' 1. e4 e5 2. Nf3 ', new Uint8Array(3)],
+      'PXL_20241102_181512.jpg',
+    );
+
+    await choose(photo);
+
+    await expect.element(page.getByText('This file is not a PGN.')).toBeVisible();
+    await expect.element(pgnField()).toHaveValue('');
+    await expect.element(nameField()).toHaveValue('');
+  });
+
   test('changes nothing when the file picker is closed without a file', async () => {
     showLibrary();
     await button('Add opening').click();
@@ -331,6 +347,20 @@ describe('renaming and deleting', () => {
 
     await expect.element(page.getByText('No openings yet. Add one from a PGN file.')).toBeVisible();
     expect(store.openings()).toEqual([]);
+  });
+
+  test('wraps a long name without spaces in the question before deleting', async () => {
+    const name = 'lichess_study_repertoire_by_somebody_2024.01.01';
+    store.addOpening({ ...ITALIAN, name }, ITALIAN_PGN);
+    showLibrary();
+
+    await button('Delete').click();
+
+    const question = document.querySelector('dialog p');
+    expect(question.textContent).toContain(name);
+    expect(question.scrollWidth).toBeLessThanOrEqual(question.clientWidth);
+    const box = document.querySelector('dialog');
+    expect(box.scrollWidth).toBeLessThanOrEqual(box.clientWidth);
   });
 
   test('keeps the old name when renaming is cancelled', async () => {

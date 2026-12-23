@@ -12,6 +12,7 @@ import {
   savePageState,
 } from '../../web/js/ui.js';
 import { arrows, placement, placementOf, playMove, squaresMarked } from './helpers/board.js';
+import { nextFrame } from './helpers/frame.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 // 1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#
@@ -97,13 +98,53 @@ describe('moving between pages', () => {
 });
 
 describe('the board', () => {
-  function boardOnPage() {
-    const el = h('div.board', { style: 'width: 320px' });
+  function boardOnPage(width = 320, orientation = 'white') {
+    const el = h('div.board', { style: `width: ${width}px` });
     document.body.append(el);
     const onMove = vi.fn();
-    const board = makeBoard(el, 'white', onMove);
+    const board = makeBoard(el, orientation, onMove);
     return { el, board, onMove };
   }
+
+  // The box of an element's text, which a coordinate's element (a whole row or column of the
+  // board) is larger than.
+  function textBox(el) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getBoundingClientRect();
+  }
+
+  test.each([
+    [280, 'white'],
+    [360, 'white'],
+    [520, 'white'],
+    [280, 'black'],
+  ])('draws each coordinate inside its square on a %ipx board from %s’s side', async (...args) => {
+    const [width, orientation] = args;
+    const { el } = boardOnPage(width, orientation);
+    await nextFrame(); // chessground sizes the board in the frame after it makes it
+    const board = el.querySelector('cg-board').getBoundingClientRect();
+    const size = board.width / 8;
+    const flipped = orientation === 'black';
+    // The square's edges: its row from the top and its column from the left, as the board shows.
+    const expectInside = (box, row, column) => {
+      expect(box.top).toBeGreaterThanOrEqual(board.top + row * size);
+      expect(box.bottom).toBeLessThanOrEqual(board.top + (row + 1) * size);
+      expect(box.left).toBeGreaterThanOrEqual(board.left + column * size);
+      expect(box.right).toBeLessThanOrEqual(board.left + (column + 1) * size);
+    };
+
+    // A rank's number is on the file at the board's left edge, a file's letter on the rank at its
+    // bottom edge.
+    for (const coord of el.querySelectorAll('coords.ranks coord')) {
+      const rank = Number(coord.textContent);
+      expectInside(textBox(coord), flipped ? rank - 1 : 8 - rank, 0);
+    }
+    for (const coord of el.querySelectorAll('coords.files coord')) {
+      const file = 'abcdefgh'.indexOf(coord.textContent);
+      expectInside(textBox(coord), 7, flipped ? 7 - file : file);
+    }
+  });
 
   test("shows a node's position, marking its move and a king in check", async () => {
     const { el, board } = boardOnPage();

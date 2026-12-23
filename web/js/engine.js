@@ -13,21 +13,33 @@ let worker = null;
 let searching = false; // a `go` was sent and its `bestmove` hasn't arrived yet
 let waitingFen = null; // the position to search once the engine is free
 let searchedFen = null; // the position of the current (or last) search
+let cutShort = false; // a `stop` was sent to that search, so it ends before its depth
 let found = []; // the lines the search has found, best first
 let onUpdate = null; // the callback of the analyse() call on show
 let pausedFen = null; // the position whose search stopped when the app went out of sight
 let reportQueued = false;
 
+// Stockfish answers `isready` once it has loaded. One whose WebAssembly part fails to load says
+// nothing and raises no error, so one that hasn't answered after this long has failed.
+const READY_TIMEOUT_MS = 10_000;
+let readyTimer = null;
+
 // Analyses a position, calling onUpdate(lines) as the search deepens. Each line is { depth, cp or
 // mate (from White's side), pv (UCI moves) }; onUpdate(null) means Stockfish failed.
 export function analyse(fen, callback) {
-  if (!worker) start();
   onUpdate = callback;
+  // The position being searched, or searched to the end, isn't searched again; what was found is
+  // reported at once.
+  if (worker && fen === searchedFen && !waitingFen && !cutShort) {
+    report();
+    return;
+  }
+  if (!worker) start();
   waitingFen = fen;
   pausedFen = null;
   found = [];
   // A running search is stopped first; its `bestmove` then starts the waiting one.
-  if (searching) worker.postMessage('stop');
+  if (searching) stopSearch();
   else search();
 }
 
@@ -36,12 +48,13 @@ export function stop() {
   onUpdate = null;
   waitingFen = null;
   pausedFen = null;
-  if (searching) worker.postMessage('stop');
+  if (searching) stopSearch();
 }
 
 // Ends the engine and frees its memory. The next analyse() starts a new one, with the settings of
 // that moment.
 export function quit() {
+  clearTimeout(readyTimer);
   worker?.terminate();
   worker = null;
   searching = false;
@@ -56,7 +69,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && searching && onUpdate) {
     pausedFen = waitingFen || searchedFen;
     waitingFen = null;
-    worker.postMessage('stop');
+    stopSearch();
   } else if (!document.hidden && pausedFen) {
     analyse(pausedFen, onUpdate);
   }
@@ -66,23 +79,26 @@ function start() {
   const { lines, memory } = settings();
   worker = new Worker('vendor/stockfish/stockfish-19-lite-single.js');
   worker.onmessage = event => receive(String(event.data));
-  // A worker that fails (it couldn't load, or ran out of memory) is ended; the next analyse()
-  // starts a new one.
-  worker.onerror = () => {
-    const callback = onUpdate;
-    quit();
-    callback?.(null);
-  };
+  worker.onerror = fail; // its script didn't load, or Stockfish crashed
+  readyTimer = setTimeout(fail, READY_TIMEOUT_MS);
   worker.postMessage('uci');
   worker.postMessage(`setoption name Hash value ${memory}`);
   worker.postMessage(`setoption name MultiPV value ${lines}`);
   worker.postMessage('isready');
 }
 
+// A failed worker is ended; the next analyse() starts a new one.
+function fail() {
+  const callback = onUpdate;
+  quit();
+  callback?.(null);
+}
+
 function search() {
   if (!waitingFen) return;
   searchedFen = waitingFen;
   waitingFen = null;
+  cutShort = false;
   found = [];
   searching = true;
   worker.postMessage(`position fen ${searchedFen}`);
@@ -95,6 +111,10 @@ function search() {
 // `info` lines report the move being searched, or a position without moves ("score mate 0").
 // Lines that arrive after a new position was asked for are left out.
 function receive(line) {
+  if (line === 'readyok') {
+    clearTimeout(readyTimer);
+    return;
+  }
   if (line.startsWith('bestmove')) {
     searching = false;
     search();
@@ -113,6 +133,12 @@ function receive(line) {
   queueReport();
 }
 
+// Asks Stockfish to end the search, which it does with a `bestmove`.
+function stopSearch() {
+  cutShort = true;
+  worker.postMessage('stop');
+}
+
 // Stockfish sends the lines of a depth one after another; reporting once a frame shows them
 // together, with one redraw.
 function queueReport() {
@@ -120,6 +146,10 @@ function queueReport() {
   reportQueued = true;
   requestAnimationFrame(() => {
     reportQueued = false;
-    if (found.length) onUpdate?.(found.filter(Boolean));
+    report();
   });
+}
+
+function report() {
+  if (found.length) onUpdate?.(found.filter(Boolean));
 }

@@ -108,6 +108,36 @@ describe('running the lines', () => {
     expect(comment()).toBe('3. Bc4: Develops');
   });
 
+  test('starts each line with the introductions of the games it comes from', () => {
+    // As Black, whose lines here are only the app's moves: 1. e4 and 1. c4 from the first game,
+    // and 1. d4, which two games play.
+    showDrill(
+      pgnOf('{King pawn} 1. e4 (1. c4) *', '{Queen pawn} 1. d4 *', '{Also queen pawn} 1. d4 *'),
+      'black',
+    );
+    const lineStarts = [];
+    for (let line = 0; line < 3; line++) {
+      lineStarts.push(comment());
+      waitFor(OPPONENT_DELAY_MS + NEXT_LINE_DELAY_MS);
+    }
+
+    expect(lineStarts).toEqual(['King pawn', 'King pawn', 'Queen pawn Also queen pawn']);
+  });
+
+  test('shows each new comment from its first line, however far the last one was', async () => {
+    const long = sentence => Array(40).fill(sentence).join(' ');
+    const { boardEl } = showDrill(`{${long('Ideas.')}} 1. e4 e5 {${long('Symmetry.')}} *`);
+    const box = document.querySelector('.comment');
+    box.scrollTop = box.scrollHeight;
+    expect(box.scrollTop).toBeGreaterThan(0);
+
+    await playMove(boardEl, 'e2', 'e4');
+    waitFor(OPPONENT_DELAY_MS);
+
+    expect(comment()).toMatch(/^1\.\.\. e5: Symmetry\./);
+    expect(box.scrollTop).toBe(0);
+  });
+
   test("accepts an under-promotion played as the board's promotion to a queen", async () => {
     const { tree, boardEl } = showDrill('1. h4 g5 2. hxg5 h5 3. gxh6 Bg7 4. hxg7 Nf6 5. gxh8=N *');
     for (const [from, to] of [

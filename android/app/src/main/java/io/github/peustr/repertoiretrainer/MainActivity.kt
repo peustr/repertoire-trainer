@@ -67,7 +67,11 @@ class MainActivity : ComponentActivity() {
         val paper = getColor(R.color.paper)
         web =
             WebView(this).apply {
-                setBackgroundColor(paper)
+                // Transparent, so that the paper behind it shows until the page draws. With an
+                // opaque colour, the WebView shows #121212 (Chromium's background for a page in a
+                // dark colour scheme) for about 0.4 s on a cold start, before the page's first
+                // frame.
+                setBackgroundColor(Color.TRANSPARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 webViewClient = PageClient()
@@ -167,9 +171,11 @@ class MainActivity : ComponentActivity() {
         }
 
         // Android ended the page's process to free memory, or it crashed: this WebView can't be
-        // used any more. The activity starts again with a new one, on the library rather than
-        // where the page was, which could end the same way (Stockfish with more memory than the
-        // phone can spare).
+        // used any more, so the activity starts again with a new one. With the app on screen, the
+        // page starts on the library rather than where it was, which could end the same way
+        // (Stockfish with more memory than the phone can spare). With the app out of sight,
+        // Android gives the new activity the state it saved when the app went out of sight, so
+        // the page comes back where it was.
         override fun onRenderProcessGone(
             view: WebView?,
             detail: RenderProcessGoneDetail?

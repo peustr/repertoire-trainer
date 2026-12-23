@@ -17,6 +17,8 @@ const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 //   glyphs    its annotation symbols, such as '!?'
 //   children  the moves played next, the main line first
 //   parent    the node before
+// A node where a game's line ends also has an `introduction`: the comments before the first move
+// of each game whose line ends there, joined, which the drill shows at the start of the line.
 // The root is the start position, with no san, move or glyphs; its comment joins the comments
 // before the first move of each game. It also records what the tree leaves out: `illegalMoves`
 // lists the moves it can't play (illegal ones, and null moves), and `skippedGames` counts the
@@ -101,13 +103,6 @@ const GLYPHS = {
   146: 'N', // novelty
 };
 
-// Joins comments, leaving out commands such as Lichess's arrows ("[%cal Gc4f7]") and clock times.
-const cleanComment = parts =>
-  (parts || [])
-    .map(part => part.replace(/\[%[^\]]*\]/g, '').trim())
-    .filter(Boolean)
-    .join(' ');
-
 // Merges every game of the PGN that starts from the initial position into one tree (see newNode).
 export function parseRepertoire(text) {
   const root = {
@@ -119,53 +114,59 @@ export function parseRepertoire(text) {
     illegalMoves: [],
     skippedGames: 0,
   };
-  // Each node's comments so far, so that a comment that several games share is added once.
-  const commentsOf = new Map();
+  // What the games read so far add up to: the moves that can't be played, and each node's
+  // comments and introductions (see addComments).
+  const merge = { illegalMoves: root.illegalMoves, comments: new Map(), introductions: new Map() };
   for (const game of parsePgn(text)) {
     const start = startingPosition(game.headers);
     if (start.isErr || positionKey(makeFen(start.value.toSetup())) !== positionKey(START)) {
       root.skippedGames++;
       continue;
     }
-    addComments(root, game.comments, commentsOf);
-    addMoves(root, game.moves, root.illegalMoves, commentsOf);
+    root.comment = addComments(merge.comments, root, game.comments);
+    addMoves(root, game.moves, game.comments, merge);
   }
   root.illegalMoves = [...new Set(root.illegalMoves)];
   return root;
 }
 
 // Adds the moves after a chessops PGN node to a tree node, merging moves that are already there.
-function addMoves(node, pgnNode, illegalMoves, commentsOf) {
-  if (!pgnNode.children.length) return;
+// `introduction` is the comments before the game's first move.
+function addMoves(node, pgnNode, introduction, merge) {
   const pos = position(node.fen);
+  let lineEnds = !pgnNode.children.length;
   for (const child of pgnNode.children) {
     const move = parseSan(pos, child.data.san);
     if (!move) {
-      illegalMoves.push(`${moveNumber(node.ply + 1)} ${child.data.san}`);
+      merge.illegalMoves.push(`${moveNumber(node.ply + 1)} ${child.data.san}`);
+      lineEnds = true; // the line stops before the move
       continue;
     }
     const played = play(pos.clone(), move);
     let next = node.children.find(existing => existing.fen === played.fen);
     if (!next) node.children.push((next = newNode(node, played)));
     const comments = [...(child.data.startingComments || []), ...(child.data.comments || [])];
-    addComments(next, comments, commentsOf);
+    next.comment = addComments(merge.comments, next, comments);
     for (const nag of child.data.nags || []) {
       const glyph = GLYPHS[nag];
       if (glyph && !next.glyphs.includes(glyph)) next.glyphs.push(glyph);
     }
-    addMoves(next, child, illegalMoves, commentsOf);
+    addMoves(next, child, introduction, merge);
   }
+  if (lineEnds) node.introduction = addComments(merge.introductions, node, introduction);
 }
 
-// Adds the comments on a move, or on a game's start for the root, to its tree node, each comment
-// once.
-function addComments(node, comments, commentsOf) {
-  const comment = cleanComment(comments);
-  const added = commentsOf.get(node) || new Set();
-  if (comment && !added.has(comment)) {
-    commentsOf.set(node, added.add(comment));
-    node.comment = [...added].join(' ');
+// Adds comments to those that `added` (a map from a node to a set) has for a node, and returns
+// them all, joined. A comment that it has already is left out, and so are commands in comments,
+// such as Lichess's arrows ("[%cal Gc4f7]") and clock times.
+function addComments(added, node, comments) {
+  const all = added.get(node) || new Set();
+  for (const comment of comments || []) {
+    const text = comment.replace(/\[%[^\]]*\]/g, '').trim();
+    if (text) all.add(text);
   }
+  added.set(node, all);
+  return [...all].join(' ');
 }
 
 // Every path from the start to a leaf, in PGN order (main line first, then each variation).
