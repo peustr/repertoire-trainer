@@ -17,10 +17,10 @@ const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 //   glyphs    its annotation symbols, such as '!?'
 //   children  the moves played next, the main line first
 //   parent    the node before
-// The root is the start position, with no san, move or glyphs; its comment is the PGN's opening
-// comment. It also records what the tree leaves out: `unreadMoves` lists the moves it can't play
-// (illegal ones, and null moves), and `skippedGames` counts the games that start from another
-// position.
+// The root is the start position, with no san, move or glyphs; its comment joins the comments
+// before the first move of each game. It also records what the tree leaves out: `illegalMoves`
+// lists the moves it can't play (illegal ones, and null moves), and `skippedGames` counts the
+// games that start from another position.
 export const newNode = (parent, played) => ({
   ...played,
   ply: parent.ply + 1,
@@ -116,7 +116,7 @@ export function parseRepertoire(text) {
     comment: '',
     children: [],
     parent: null,
-    unreadMoves: [],
+    illegalMoves: [],
     skippedGames: 0,
   };
   // Each node's comments so far, so that a comment that several games share is added once.
@@ -127,38 +127,44 @@ export function parseRepertoire(text) {
       root.skippedGames++;
       continue;
     }
-    if (!root.comment) root.comment = cleanComment(game.comments);
-    addMoves(root, game.moves, root.unreadMoves, commentsOf);
+    addComments(root, game.comments, commentsOf);
+    addMoves(root, game.moves, root.illegalMoves, commentsOf);
   }
-  root.unreadMoves = [...new Set(root.unreadMoves)];
+  root.illegalMoves = [...new Set(root.illegalMoves)];
   return root;
 }
 
 // Adds the moves after a chessops PGN node to a tree node, merging moves that are already there.
-function addMoves(node, pgnNode, unreadMoves, commentsOf) {
+function addMoves(node, pgnNode, illegalMoves, commentsOf) {
   if (!pgnNode.children.length) return;
   const pos = position(node.fen);
   for (const child of pgnNode.children) {
     const move = parseSan(pos, child.data.san);
     if (!move) {
-      unreadMoves.push(`${moveNumber(node.ply + 1)} ${child.data.san}`);
+      illegalMoves.push(`${moveNumber(node.ply + 1)} ${child.data.san}`);
       continue;
     }
     const played = play(pos.clone(), move);
     let next = node.children.find(existing => existing.fen === played.fen);
     if (!next) node.children.push((next = newNode(node, played)));
     const comments = [...(child.data.startingComments || []), ...(child.data.comments || [])];
-    const comment = cleanComment(comments);
-    const added = commentsOf.get(next) || new Set();
-    if (comment && !added.has(comment)) {
-      commentsOf.set(next, added.add(comment));
-      next.comment = [...added].join(' ');
-    }
+    addComments(next, comments, commentsOf);
     for (const nag of child.data.nags || []) {
       const glyph = GLYPHS[nag];
       if (glyph && !next.glyphs.includes(glyph)) next.glyphs.push(glyph);
     }
-    addMoves(next, child, unreadMoves, commentsOf);
+    addMoves(next, child, illegalMoves, commentsOf);
+  }
+}
+
+// Adds the comments on a move, or on a game's start for the root, to its tree node, each comment
+// once.
+function addComments(node, comments, commentsOf) {
+  const comment = cleanComment(comments);
+  const added = commentsOf.get(node) || new Set();
+  if (comment && !added.has(comment)) {
+    commentsOf.set(node, added.add(comment));
+    node.comment = [...added].join(' ');
   }
 }
 
@@ -176,7 +182,7 @@ export function lines(root) {
 // What the library shows of an opening: how many lines it has and what its PGN left out.
 export const summarize = tree => ({
   lineCount: lines(tree).length,
-  unreadMoveCount: tree.unreadMoves.length,
+  illegalMoveCount: tree.illegalMoves.length,
   skippedGameCount: tree.skippedGames,
 });
 

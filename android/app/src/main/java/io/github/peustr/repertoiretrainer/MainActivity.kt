@@ -158,9 +158,7 @@ class MainActivity : ComponentActivity() {
             request: WebResourceRequest?
         ): WebResourceResponse? {
             val url = request?.url ?: return null
-            val response = assetLoader.shouldInterceptRequest(url) ?: return null
-            MIME_TYPES[url.lastPathSegment?.substringAfterLast('.')]?.let { response.mimeType = it }
-            return response
+            return assetLoader.shouldInterceptRequest(url)
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
@@ -206,9 +204,5 @@ class MainActivity : ComponentActivity() {
             WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.displayCutout() or
                 WindowInsetsCompat.Type.ime()
-
-        // Module scripts and WebAssembly need exact MIME types, rather than the platform's guesses.
-        private val MIME_TYPES =
-            mapOf("js" to "text/javascript", "wasm" to "application/wasm", "css" to "text/css")
     }
 }

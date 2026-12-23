@@ -41,7 +41,8 @@ function moveList() {
 const textOf = selector => [...document.querySelectorAll(selector)].map(el => el.textContent);
 const activeMove = () => textOf('.active')[0];
 const scratchMoves = () => textOf('.scratch button');
-const comment = () => document.querySelector('.comment').textContent;
+// The comment as the page shows it.
+const comment = () => document.querySelector('.comment').innerText;
 // Stockfish's lines as shown: [score, moves, depth] for each.
 const engineLines = () =>
   [...document.querySelectorAll('.engine-lines .line')].map(line =>
@@ -90,6 +91,15 @@ describe('moving through the opening', () => {
 
     expect(activeMove()).toBe('3...Bc5');
     await expectPosition(boardEl, nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4 Bc5'));
+  });
+
+  test('shows a comment that the PGN wraps across lines as running text', async () => {
+    // Exporters such as ChessBase wrap a PGN at about 80 characters, inside comments too.
+    showOpening('1. e4 {Develops quickly and\naims at f7.} *');
+
+    await button('Next move').click();
+
+    expect(comment()).toBe('Develops quickly and aims at f7.');
   });
 
   test('jumps to a tapped move, then steps along the line through it', async () => {

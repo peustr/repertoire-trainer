@@ -33,13 +33,13 @@ test('adds an opening from pasted PGN', async ({ page }) => {
     .getByPlaceholder('…or paste PGN here')
     .fill('1. e4 c5 2. Nf3 d6 (2... Nc6 3. d4) (2... Ke7) 3. d4 cxd4 *');
   await expect(page.locator('dialog .warning')).toHaveText(
-    '1 move could not be read: 2...\u00a0Ke7. Lines through it stop before it.',
+    '1 illegal move: 2...\u00a0Ke7. Lines through it stop before it.',
   );
   await page.getByRole('textbox', { name: 'Name' }).fill('Sicilian');
   await page.getByRole('radio', { name: 'Black' }).check();
   await button(page, 'Add').click();
 
-  await expect(card(page, 'Sicilian')).toContainText('Black · 2 lines1 unreadable move');
+  await expect(card(page, 'Sicilian')).toContainText('Black · 2 lines1 illegal move');
 });
 
 test('renames an opening', async ({ page }) => {

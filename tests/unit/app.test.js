@@ -14,7 +14,7 @@ document.body.append(app);
 await import('../../web/js/app.js');
 
 const ITALIAN_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bc4 (3. Bb5) *';
-const SUMMARY = { lineCount: 2, unreadMoveCount: 0, skippedGameCount: 0 };
+const SUMMARY = { lineCount: 2, illegalMoveCount: 0, skippedGameCount: 0 };
 
 // Shows the page at an address, as when the WebView loads it.
 function go(hash) {

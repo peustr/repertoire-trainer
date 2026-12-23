@@ -7,7 +7,7 @@ import { button, showPage } from './helpers/pages.js';
 import { failWrites, limitStorage, storageUsed } from './helpers/storage.js';
 
 const ITALIAN_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bc4 (3. Bb5 a6) *';
-const SUMMARY = { lineCount: 1, unreadMoveCount: 0, skippedGameCount: 0 };
+const SUMMARY = { lineCount: 1, illegalMoveCount: 0, skippedGameCount: 0 };
 
 const showLibrary = () => showPage('library', renderLibrary);
 const cards = () => [...document.querySelectorAll('.card .open')].map(card => card.innerText);
@@ -19,7 +19,7 @@ describe('the list', () => {
   test('shows each opening with its colour, its number of lines and what its PGN left out', () => {
     store.addOpening({ name: 'Italian', colour: 'white', ...SUMMARY, lineCount: 2 }, ITALIAN_PGN);
     store.addOpening(
-      { name: 'Sicilian', colour: 'black', lineCount: 1, unreadMoveCount: 2, skippedGameCount: 1 },
+      { name: 'Sicilian', colour: 'black', lineCount: 1, illegalMoveCount: 2, skippedGameCount: 1 },
       '1. e4 c5 *',
     );
 
@@ -27,7 +27,7 @@ describe('the list', () => {
 
     expect(cards()).toEqual([
       'Italian\nWhite · 2 lines',
-      'Sicilian\nBlack · 1 line\n2 unreadable moves · 1 game left out',
+      'Sicilian\nBlack · 1 line\n2 illegal moves · 1 game left out',
     ]);
   });
 
@@ -177,7 +177,7 @@ describe('adding an opening', () => {
     vi.advanceTimersByTime(299);
     expect(note()).toBe('');
     vi.advanceTimersByTime(1);
-    expect(note()).toBe('1 move could not be read: 2.\u00a0Ke3. Lines through it stop before it.');
+    expect(note()).toBe('1 illegal move: 2.\u00a0Ke3. Lines through it stop before it.');
 
     // Eight first moves that are illegal, each in a game of its own.
     const illegal = ['Ke2', 'Ke3', 'Qd3', 'Rh3', 'Bb5', 'O-O-O', 'Kd1', 'Nd2'];
@@ -186,7 +186,7 @@ describe('adding an opening', () => {
     type([...games, endgame, endgame].join('\n\n'));
     vi.advanceTimersByTime(300);
     expect(note()).toBe(
-      '8 moves could not be read: 1.\u00a0Ke2, 1.\u00a0Ke3, 1.\u00a0Qd3, 1.\u00a0Rh3, ' +
+      '8 illegal moves: 1.\u00a0Ke2, 1.\u00a0Ke3, 1.\u00a0Qd3, 1.\u00a0Rh3, ' +
         '1.\u00a0Bb5 and 3 more. Lines through them stop before them. ' +
         '2 games start from another position and are left out.',
     );

@@ -40,10 +40,13 @@ describe('parseRepertoire', () => {
     expect(nextMoves(nodeAt(tree, 'e4 e6'))).toEqual(['d4']);
   });
 
-  test('takes the comment before the first move of the first game that has one', () => {
-    const tree = parseRepertoire(pgnOf('1. e4 *', '{Welcome} 1. d4 *', '{Ignored} 1. c4 *'));
+  test('joins the comments before the first move of every game, each once', () => {
+    // As in a Lichess study, where each chapter opens with its introduction.
+    const tree = parseRepertoire(
+      pgnOf('1. e4 *', '{Chapter one} 1. d4 *', '{Chapter two} 1. c4 *', '{Chapter one} 1. Nf3 *'),
+    );
 
-    expect(tree.comment).toBe('Welcome');
+    expect(tree.comment).toBe('Chapter one Chapter two');
   });
 
   test("joins a move's comments: those of every game, and one that opens a variation", () => {
@@ -111,21 +114,21 @@ describe('parseRepertoire', () => {
   test('reports an illegal move with its number, and stops its line before it', () => {
     const tree = parseRepertoire('1. e4 e5 2. Ke3 Nc6 *');
 
-    expect(tree.unreadMoves).toEqual(['2. Ke3']);
+    expect(tree.illegalMoves).toEqual(['2. Ke3']);
     expect(nextMoves(nodeAt(tree, 'e4 e5'))).toEqual([]);
   });
 
   test('reports a null move', () => {
     const tree = parseRepertoire('1. d4 -- 2. c4 *');
 
-    expect(tree.unreadMoves).toEqual(['1... --']);
+    expect(tree.illegalMoves).toEqual(['1... --']);
     expect(nextMoves(nodeAt(tree, 'd4'))).toEqual([]);
   });
 
-  test('reports a move that several games cannot read once', () => {
+  test('reports an illegal move that several games play once', () => {
     const tree = parseRepertoire(pgnOf('1. e4 e5 2. Ke3 *', '1. e4 e5 2. Ke3 Nc6 *'));
 
-    expect(tree.unreadMoves).toEqual(['2. Ke3']);
+    expect(tree.illegalMoves).toEqual(['2. Ke3']);
   });
 
   test('leaves out and counts games that start from another position', () => {
@@ -151,7 +154,7 @@ describe('parseRepertoire', () => {
     const tree = parseRepertoire('Hello there, this is not a chess game.');
 
     expect(tree.children).toEqual([]);
-    expect(tree.unreadMoves).toEqual([]);
+    expect(tree.illegalMoves).toEqual([]);
     expect(tree.skippedGames).toBe(0);
   });
 });
@@ -174,7 +177,7 @@ test('summarize counts the lines and what the PGN left out', () => {
       '\n[Event "Endgame"]\n[SetUp "1"]\n[FEN "8/8/8/4k3/8/8/8/4K3 w - - 0 1"]\n\n1. Kd1 *',
   );
 
-  expect(summarize(tree)).toEqual({ lineCount: 3, unreadMoveCount: 1, skippedGameCount: 1 });
+  expect(summarize(tree)).toEqual({ lineCount: 3, illegalMoveCount: 1, skippedGameCount: 1 });
 });
 
 test('movesByPosition gathers the moves played from each position, across move orders', () => {

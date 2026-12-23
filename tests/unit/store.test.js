@@ -8,7 +8,7 @@ const ITALIAN = {
   name: 'Italian',
   colour: 'white',
   lineCount: 2,
-  unreadMoveCount: 0,
+  illegalMoveCount: 0,
   skippedGameCount: 0,
 };
 const SICILIAN_PGN = '1. e4 c5 *';
@@ -16,7 +16,7 @@ const SICILIAN = {
   name: 'Sicilian',
   colour: 'black',
   lineCount: 1,
-  unreadMoveCount: 0,
+  illegalMoveCount: 0,
   skippedGameCount: 0,
 };
 

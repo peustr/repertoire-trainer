@@ -21,7 +21,7 @@ export function renderLibrary(root) {
   // (MainActivity.kt).
   window.appOpenFile = (base64, fileName) => {
     const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
-    addOpening(showOpenings, new File([bytes], fileName));
+    showAddDialog(showOpenings, new File([bytes], fileName));
   };
   root.append(
     h('header', {}, h('h1', {}, h('span.mark', {}, '♞'), 'Openings')),
@@ -29,7 +29,7 @@ export function renderLibrary(root) {
     h(
       'footer',
       {},
-      h('button.primary', { onclick: () => addOpening(showOpenings) }, 'Add opening'),
+      h('button.primary', { onclick: () => showAddDialog(showOpenings) }, 'Add opening'),
     ),
   );
   return () => {
@@ -55,21 +55,21 @@ function openingCard(opening, refresh) {
     ),
     h(
       'button.icon-button',
-      { 'aria-label': 'Rename', onclick: () => rename(opening, refresh) },
+      { 'aria-label': 'Rename', onclick: () => showRenameDialog(opening, refresh) },
       icon('edit'),
     ),
     h(
       'button.icon-button',
-      { 'aria-label': 'Delete', onclick: () => remove(opening, refresh) },
+      { 'aria-label': 'Delete', onclick: () => showDeleteDialog(opening, refresh) },
       icon('trash'),
     ),
   );
 }
 
-// What an opening's PGN left out, in short, for its card: "2 unreadable moves · 1 game left out".
-function leftOutSummary({ unreadMoveCount, skippedGameCount }) {
+// What an opening's PGN left out, in short, for its card: "2 illegal moves · 1 game left out".
+function leftOutSummary({ illegalMoveCount, skippedGameCount }) {
   return [
-    unreadMoveCount && plural(unreadMoveCount, 'unreadable move'),
+    illegalMoveCount && plural(illegalMoveCount, 'illegal move'),
     skippedGameCount && `${plural(skippedGameCount, 'game')} left out`,
   ]
     .filter(Boolean)
@@ -78,18 +78,18 @@ function leftOutSummary({ unreadMoveCount, skippedGameCount }) {
 
 // What a PGN leaves out, in full, for the Add dialog.
 function leftOutDetails(tree) {
-  const moves = tree.unreadMoves.length;
+  const moves = tree.illegalMoves.length;
   const games = tree.skippedGames;
   const sentences = [];
   if (moves) {
     // No line break inside a move: a no-break space after its number, no-break hyphens in "O-O-O".
-    const shown = tree.unreadMoves
+    const shown = tree.illegalMoves
       .slice(0, 5)
       .map(move => move.replace(/ /g, '\u00a0').replace(/-/g, '\u2011'));
     const more = moves > 5 ? ` and ${moves - 5} more` : '';
     const stop = moves === 1 ? 'it stop before it' : 'them stop before them';
     const list = shown.join(', ') + more;
-    sentences.push(`${plural(moves, 'move')} could not be read: ${list}. Lines through ${stop}.`);
+    sentences.push(`${plural(moves, 'illegal move')}: ${list}. Lines through ${stop}.`);
   }
   if (games) {
     const verbs =
@@ -134,7 +134,7 @@ async function readText(file) {
 }
 
 // The Add dialog, with `chosenFile` loaded if given. Calls done() once the opening is saved.
-function addOpening(done, chosenFile) {
+function showAddDialog(done, chosenFile) {
   const name = nameField('');
   const pgn = h('textarea', {
     rows: 6,
@@ -240,7 +240,7 @@ function addOpening(done, chosenFile) {
   });
 }
 
-function rename(opening, done) {
+function showRenameDialog(opening, done) {
   const name = nameField(opening.name);
   const error = h('p.error');
   const dialog = openDialog(
@@ -262,7 +262,7 @@ function rename(opening, done) {
   name.select();
 }
 
-async function remove(opening, done) {
+async function showDeleteDialog(opening, done) {
   if (await confirmDialog(`Delete “${opening.name}”? This can’t be undone.`, 'Delete')) {
     store.deleteOpening(opening.id);
     done();

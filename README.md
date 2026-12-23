@@ -80,7 +80,7 @@ arrows and clock times, and the move list shows the annotation symbols of Liches
 Everything is in the WebView's localStorage, under three kinds of key (`store.js`):
 
 - `openings`: the library, as a list of
-  `{ id, name, colour, lineCount, unreadMoveCount, skippedGameCount }`. The counts summarise each
+  `{ id, name, colour, lineCount, illegalMoveCount, skippedGameCount }`. The counts summarise each
   PGN, so the library shows them without reading any PGN.
 - `pgn:<id>`: an opening's PGN, as it was added. It is read only when the opening is opened.
 - `engine`: Stockfish's settings, `{ depth, lines, memory }`, once they have been changed.

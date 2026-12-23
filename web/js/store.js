@@ -1,6 +1,6 @@
 // Everything the app saves, in localStorage:
 //   "openings"   the list of openings, in the order they were added:
-//                [{ id, name, colour, lineCount, unreadMoveCount, skippedGameCount }], where the
+//                [{ id, name, colour, lineCount, illegalMoveCount, skippedGameCount }], where the
 //                counts summarise the PGN for the library (chess.js, summarize)
 //   "pgn:<id>"   an opening's PGN, as it was added
 //   "engine"     Stockfish's settings, if they were changed: { depth, lines, memory } (engine.js)
