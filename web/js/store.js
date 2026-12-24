@@ -14,16 +14,16 @@ export const openings = () => read('openings') ?? [];
 export const opening = id => openings().find(o => o.id === id);
 export const pgn = id => localStorage.getItem(pgnKey(id));
 
-// Adds an opening ({ name, colour } and its summary) with its PGN. The id is the time it was added,
-// moved on a millisecond at a time while another opening has it.
-export function addOpening(opening, pgnText) {
+// Adds an opening with its PGN: `entry` is the opening's { name, colour } and its summary. The id
+// is the time it was added, moved on a millisecond at a time while another opening has it.
+export function addOpening(entry, pgnText) {
   const list = openings();
   let time = Date.now();
   while (list.some(o => o.id === time.toString(36))) time++;
   const id = time.toString(36);
   localStorage.setItem(pgnKey(id), pgnText);
   try {
-    write('openings', [...list, { id, ...opening }]);
+    write('openings', [...list, { id, ...entry }]);
   } catch (error) {
     localStorage.removeItem(pgnKey(id));
     throw error;

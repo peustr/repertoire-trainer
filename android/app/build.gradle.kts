@@ -13,6 +13,7 @@ android {
         // Each CI run is a newer version, so an update installs over the previous APK.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
         versionName = "1.$versionCode"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // The web app, with the libraries that `npm run vendor` copies in, is the APK's assets.
@@ -37,9 +38,14 @@ android {
         disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "OldTargetApi")
     }
 
+    // R8 shrinks the Kotlin and AndroidX code of the release build, and the resources it leaves
+    // unused.
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
 }
@@ -47,4 +53,8 @@ android {
 dependencies {
     implementation("androidx.activity:activity:1.13.1")
     implementation("androidx.webkit:webkit:1.18.0")
+
+    // The activity's tests (src/androidTest), run on an emulator by `./gradlew connectedCheck`.
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }

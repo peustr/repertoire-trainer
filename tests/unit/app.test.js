@@ -16,9 +16,9 @@ await import('../../web/js/app.js');
 const ITALIAN_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bc4 (3. Bb5) *';
 const SUMMARY = { lineCount: 2, illegalMoveCount: 0, skippedGameCount: 0 };
 
-// Shows the page at an address, as when the WebView loads it.
-function go(hash) {
-  history.replaceState(null, '', hash);
+// Shows the page at an address, as when the WebView loads it, with the page's saved state if given.
+function go(hash, state = null) {
+  history.replaceState(state, '', hash);
   dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
@@ -54,6 +54,12 @@ test('shows the page in the address: the library, an opening or its drill', () =
   go('#/settings');
   expect(shownPage()).toBe('library');
   expect(heading()).toBe('♞Openings');
+
+  // A name that every JavaScript object has, but no page.
+  go(`#/constructor/${id}`);
+  expect(shownPage()).toBe('library');
+  go(`#/opening/${id}`);
+  expect(shownPage()).toBe('opening');
 });
 
 test('goes to the library from the address of a deleted opening', () => {
@@ -63,18 +69,25 @@ test('goes to the library from the address of a deleted opening', () => {
   expect(shownPage()).toBe('library');
 });
 
+test('lays the app out in Inter, from the vendored font file', async () => {
+  const [inter] = await document.fonts.load('16px "Inter Variable"');
+
+  expect(inter.status).toBe('loaded');
+  expect(getComputedStyle(document.body).fontFamily).toMatch(/^"Inter Variable"/);
+});
+
 test("reads an opening's PGN once for its opening and drill pages", () => {
-  const italian = addItalian();
-  const sicilian = addItalian();
+  const first = addItalian();
+  const second = addItalian();
   const getItem = vi.spyOn(Storage.prototype, 'getItem');
   const pgnReads = () => getItem.mock.calls.filter(([key]) => key.startsWith('pgn:')).length;
 
-  go(`#/opening/${italian}`);
-  go(`#/drill/${italian}`);
-  go(`#/opening/${italian}`);
+  go(`#/opening/${first}`);
+  go(`#/drill/${first}`);
+  go(`#/opening/${first}`);
   expect(pgnReads()).toBe(1);
 
-  go(`#/opening/${sicilian}`);
+  go(`#/opening/${second}`);
   expect(pgnReads()).toBe(2);
 });
 
@@ -106,6 +119,16 @@ test('closes a dialog the page left open when the address changes', async () => 
   await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
 });
 
+test('opens the library for a file chosen during an Android restart, from an opening', async () => {
+  go(`#/opening/${addItalian()}`); // opened while the file was being read
+
+  expect(window.appOpenFile(btoa(ITALIAN_PGN), 'Italian.pgn')).toBe(true);
+
+  expect(shownPage()).toBe('library');
+  expect(location.hash).toBe('#/');
+  await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Italian');
+});
+
 test('the back button closes a dialog, goes back a page, and leaves the app last', async () => {
   const id = addItalian();
   go('#/'); // the library, listing it
@@ -117,11 +140,22 @@ test('the back button closes a dialog, goes back a page, and leaves the app last
   await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
   expect(shownPage()).toBe('opening');
 
-  openPage(`drill/${id}`);
+  openPage('drill', id);
   expect(window.appBack()).toBe(true);
   await expect.poll(shownPage).toBe('opening');
   expect(window.appBack()).toBe(true);
   await expect.poll(shownPage).toBe('library');
 
   expect(window.appBack()).toBe(false);
+});
+
+test('the back button leaves an opening with Stockfish on, ending Stockfish', async () => {
+  const id = addItalian();
+  go(`#/opening/${id}`, { engine: true }); // on, whichever test ran before
+  expect(stockfish.worker.terminated).toBe(false);
+
+  expect(window.appBack()).toBe(true);
+
+  await expect.poll(shownPage).toBe('library');
+  expect(stockfish.worker.terminated).toBe(true);
 });

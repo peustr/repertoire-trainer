@@ -19,6 +19,7 @@
   --line-soft: color-mix(in srgb, var(--bark) 14%, var(--paper));
   --muted: color-mix(in srgb, var(--bark) 78%, var(--paper));
   --flame-soft: color-mix(in srgb, var(--flame) 16%, var(--paper));
+  --flame-text: color-mix(in srgb, var(--flame) 85%, var(--ink)); /* 4.5:1 or more on a card */
   --bad: #f08a7a;
   --wrong-flash: rgba(179, 38, 30, 0.5);
   --sq-light: #ebe5d8;
@@ -44,7 +45,6 @@ body {
 
 body {
   font: 400 15px/1.5 var(--font);
-  font-feature-settings: 'cv11';
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
@@ -99,13 +99,14 @@ h1 {
   text-overflow: ellipsis;
 }
 
+/* Sized in em, so that the tile grows with the knight at a larger font size. */
 .mark {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 1.5em;
+  height: 1.5em;
   margin-right: 10px;
-  border-radius: 7px;
+  border-radius: 0.37em;
   background: var(--ink);
   color: var(--flame);
   font-size: 19px;
@@ -180,19 +181,25 @@ button.danger {
   stroke-linejoin: round;
 }
 
+/* Buttons that show only text or an icon, without a button's box. */
+.icon-button,
+.card .open,
+.move {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 .icon-button {
   flex: none;
   width: 48px;
   padding: 0;
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
   color: var(--muted);
 }
 
 /* Library */
 
-.library {
+.openings {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -219,9 +226,6 @@ button.danger {
   min-width: 0;
   min-height: 68px;
   padding: 10px 14px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
   text-align: left;
 }
 
@@ -376,7 +380,7 @@ textarea {
 }
 
 .warning {
-  color: var(--flame);
+  color: var(--flame-text);
 }
 
 .error:empty,
@@ -389,20 +393,30 @@ textarea {
 }
 
 /* Board. The board area takes the room the page leaves it, up to the full width, but never less
-   than 280px; the board is the largest square that fits, with the eval bar under it when Stockfish
+   than 240px; the board is the largest square that fits, with the eval bar under it when Stockfish
    is on. The panel under the board (comment, Stockfish's lines, moves, a drill's status) keeps
-   --panel-room, and gives up room down to --panel-least only once the board is at its smallest.
-   Neither depends on what the panel shows, so the board keeps its size from move to move. */
+   --panel-room, and gives up room down to --panel-least only once the board is at its smallest;
+   in a shorter window the page scrolls (#app). Neither depends on what the panel shows, so the
+   board keeps its size from move to move. The sums are for the default font size: at a larger
+   one, the boxes in the panel scroll what doesn't fit.
+   On the opening page a row of moves is 48px (.move), and the move list adds 8px of padding
+   (.opening .scroll). A comment's line is 22.4px; its box adds 26px of padding, border and margin
+   (.comment). A row of the scratch line takes 62px with its padding, border and margin
+   (.scratch). */
 .opening {
   --eval-height: 0px;
-  --panel-room: 168px; /* a two-line comment, 72px, and two rows of moves, 96px */
-  --panel-least: 96px; /* two rows of moves */
+  --panel-room: 175px; /* a comment's first two lines, 71px, and two rows of moves, 104px */
+  --panel-least: 118px; /* a row of the scratch line, 62px (or a comment's first line), and a row
+                           of moves, 56px */
 }
 
+/* Stockfish's lines take a row each (--rows, set by opening.js), with their box's border and
+   margin (.engine-lines). */
 .opening.engine {
   --eval-height: 8px;
-  --panel-room: 245px; /* with three engine lines, 77px */
-  --panel-least: 165px; /* with three engine lines, 69px, as the comment shrinks */
+  --engine-lines: calc(var(--rows) * (1.4 * 13px + 4px) + 10px);
+  --panel-room: calc(175px + var(--engine-lines));
+  --panel-least: calc(118px + var(--engine-lines));
 }
 
 .drill {
@@ -417,7 +431,7 @@ textarea {
   display: flex;
   flex-direction: column;
   align-items: center;
-  min-height: calc(280px + var(--eval-height));
+  min-height: calc(240px + var(--eval-height));
   max-height: calc(100cqw + var(--eval-height));
   container-type: size;
 }
@@ -498,6 +512,7 @@ cg-board square.check {
 .cg-wrap coords.files {
   bottom: 0;
   left: 0;
+  height: auto; /* as tall as its letters, which grow with the font size */
   text-align: right;
 }
 
@@ -536,10 +551,9 @@ cg-board square.check {
 
 /* Opening */
 
-/* What doesn't fit (a long comment, a scratch line) scrolls here, so that the move list keeps two
-   rows. */
-/* On a short screen the scratch line, which scrolls itself, shrinks to make room for Stockfish's
-   lines and the comment. Only when a row of it doesn't fit does the box scroll. */
+/* Stockfish's lines, the comment and the scratch line, above the move list. The scratch line,
+   which scrolls itself, shrinks to a row to make room for the others; what still doesn't fit
+   scrolls in this box. */
 .info {
   display: flex;
   flex: 0 1 auto;
@@ -550,7 +564,8 @@ cg-board square.check {
 }
 
 .opening .scroll {
-  min-height: 96px;
+  min-height: 56px; /* a row of moves */
+  padding-block: 4px; /* the moves' own height gives them room */
 }
 
 .comment {
@@ -618,8 +633,9 @@ cg-board square.check {
 }
 
 /* A row for each line that Stockfish is set to show (--rows, set by opening.js), whether or not it
-   has arrived. A row fits a line of 1.4em with its padding and border, and a little to spare. The
-   column is as wide as the box, so that a long line is cut short (.pv) rather than widening it. */
+   has arrived. A row fits a line of 1.4em with its padding and border, and a little to spare; the
+   panel's room counts it (.opening.engine). The column is as wide as the box, so that a long line
+   is cut short (.pv) rather than widening it. */
 .engine-lines {
   display: grid;
   grid-template-rows: repeat(var(--rows), calc(1.4em + 4px));
@@ -673,8 +689,8 @@ cg-board square.check {
 }
 
 .scratch {
-  min-height: 44px; /* a row of moves (.move), with the padding and border */
-  max-height: 84px;
+  min-height: 54px; /* a row of moves (.move), with the padding and border */
+  max-height: 102px; /* two rows */
   margin-bottom: 8px;
   padding: 2px 8px;
   overflow-y: auto;
@@ -697,13 +713,13 @@ cg-board square.check {
   font-variant-numeric: tabular-nums;
 }
 
+/* A touch target of 48px each way, as for the other buttons. */
 .move {
-  min-height: 38px;
-  padding: 0 5px;
-  border: 0;
+  gap: 0;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 6px;
   border-radius: 4px;
-  background: none;
-  box-shadow: none;
   color: var(--muted);
   font: inherit;
 }
@@ -723,14 +739,14 @@ cg-board square.check {
 }
 
 .move .num {
-  margin-right: -4px;
+  margin-right: 4px;
   font-weight: 400;
 }
 
 /* Annotation symbols in flame, so that one such as N (a novelty) doesn't read as part of the
    move. */
 .glyphs {
-  margin-left: -7px;
+  margin-left: 1px;
   color: var(--flame);
   font-weight: 400;
 }

@@ -54,7 +54,7 @@ export function renderOpening(root, opening, tree) {
 
   const boardEl = h('div.board');
   const board = makeBoard(boardEl, opening.colour, onMove);
-  if (saved.flipped) board.cg.toggleOrientation();
+  if (saved.flipped) board.flip();
   const evalFill = h('div.eval-fill');
   const evalBar = h('div.eval', {}, evalFill);
   const engineToggle = h('input', {
@@ -68,10 +68,10 @@ export function renderOpening(root, opening, tree) {
   });
   const engineLines = h('div.engine-lines');
   const comment = h('p.comment');
-  const scratch = h('div.scratch');
-  const info = h('div.info', {}, engineLines, comment, scratch);
-  const moves = h('div.moves');
-  const moveList = h('div.scroll', {}, moves);
+  const scratchBox = h('div.scratch');
+  const info = h('div.info', {}, engineLines, comment, scratchBox);
+  const moveList = h('div.moves');
+  const moveListBox = h('div.scroll', {}, moveList);
 
   // Each tree node's button in the move list, to mark the one on the board.
   const moveButtons = new Map();
@@ -108,7 +108,7 @@ export function renderOpening(root, opening, tree) {
     }
     return buttons;
   };
-  moves.append(...renderMoves(tree, false));
+  moveList.append(...renderMoves(tree, false));
 
   root.append(
     pageHeader(
@@ -127,9 +127,9 @@ export function renderOpening(root, opening, tree) {
       h('button', { 'aria-label': 'Flip board', onclick: flip }, icon('flip')),
       h('button', { 'aria-label': 'Previous move', onclick: () => moveCursor(-1) }, icon('back')),
       h('button', { 'aria-label': 'Next move', onclick: () => moveCursor(1) }, icon('next')),
-      h('button.primary', { onclick: () => openPage('drill/' + opening.id) }, 'Train'),
+      h('button.primary', { onclick: () => openPage('drill', opening.id) }, 'Train'),
     ),
-    h('div.panel', {}, info, moveList),
+    h('div.panel', {}, info, moveListBox),
   );
 
   function moveCursor(delta) {
@@ -138,8 +138,8 @@ export function renderOpening(root, opening, tree) {
   }
 
   function flip() {
-    board.cg.toggleOrientation();
-    savePageState({ flipped: board.cg.state.orientation !== opening.colour });
+    board.flip();
+    savePageState({ flipped: board.orientation() !== opening.colour });
   }
 
   // A move on the board follows the PGN where it can: into the tree, or along the line on show.
@@ -147,7 +147,7 @@ export function renderOpening(root, opening, tree) {
   function onMove(from, to) {
     const node = line[cursor];
     const played = boardMove(node.fen, from, to);
-    let next = findChild(node, played, from, to);
+    let next = findChild(node, played);
     if (!next && line[cursor + 1]?.fen === played.fen) next = line[cursor + 1];
     if (!next) next = { ...newNode(node, played), scratch: true };
     if (line[cursor + 1] !== next) {
@@ -158,28 +158,27 @@ export function renderOpening(root, opening, tree) {
   }
 
   // Shows the node at the cursor: on the board, to Stockfish, in the move lists and in the saved
-  // state. Stockfish's lines and the comment come first, so that the move list is scrolled as they
-  // leave it.
+  // state. Stockfish's lines, the comment and the scratch line come first, so that the move list
+  // is scrolled once they have taken their room above it.
   function update() {
     const node = line[cursor];
+    let treeNode = node; // the node itself, or in a scratch line the PGN move it leaves from
+    while (treeNode.scratch) treeNode = treeNode.parent;
     board.show(node, { movable: true });
     showComment(comment, node.comment);
     analyse(node);
-    remember(markMoves(node));
+    showScratchLine(node);
+    markTreeMove(node, treeNode);
+    remember(treeNode);
   }
 
-  // Marks the node in the move list; in a scratch line, outlines the move where the line leaves
-  // the PGN and lists the scratch moves. Returns the last node of the line that is in the PGN.
-  function markMoves(node) {
-    let lastTreeNode = node;
-    while (lastTreeNode.scratch) lastTreeNode = lastTreeNode.parent;
-    for (const el of moves.querySelectorAll('.active, .left-from')) {
-      el.classList.remove('active', 'left-from');
-    }
-    moveButtons.get(node)?.classList.add('active');
-    if (lastTreeNode !== node) moveButtons.get(lastTreeNode)?.classList.add('left-from');
+  // Lists the scratch moves of the line, if any, marking the one on the board and keeping it in
+  // view. Its box scrolls, and with a larger font size in Android's settings so does the box
+  // around it (style.css, .info), which shows Stockfish's lines and the comment from the top
+  // again once the board is back in the PGN.
+  function showScratchLine(node) {
     const scratchMoves = line.filter(n => n.scratch);
-    scratch.replaceChildren();
+    scratchBox.replaceChildren();
     if (scratchMoves.length) {
       const buttons = scratchMoves.map((n, i) => {
         const button = moveButton(n, i === 0, () => {
@@ -189,15 +188,23 @@ export function renderOpening(root, opening, tree) {
         button.classList.toggle('active', n === node);
         return button;
       });
-      scratch.append(h('span.caption', {}, 'Not in the PGN'), ...buttons);
+      scratchBox.append(h('span.caption', {}, 'Not in the PGN'), ...buttons);
     }
-    keepInView(moveList, moveButtons.get(lastTreeNode));
-    // The scratch line scrolls, and on a very short screen so does the box around it (style.css,
-    // .info).
-    const scratchMove = scratch.querySelector('.active');
-    keepInView(scratch, scratchMove);
-    keepInView(info, scratchMove);
-    return lastTreeNode;
+    const active = scratchBox.querySelector('.active');
+    keepInView(scratchBox, active);
+    if (active) keepInView(info, active);
+    else info.scrollTop = 0;
+  }
+
+  // Marks the node on the board in the move list; in a scratch line, outlines instead the move
+  // of the PGN where the line leaves it, and keeps that one in view.
+  function markTreeMove(node, treeNode) {
+    for (const el of moveList.querySelectorAll('.active, .left-from')) {
+      el.classList.remove('active', 'left-from');
+    }
+    moveButtons.get(node)?.classList.add('active');
+    if (treeNode !== node) moveButtons.get(treeNode)?.classList.add('left-from');
+    keepInView(moveListBox, moveButtons.get(treeNode));
   }
 
   // Keeps the tree node to reopen the opening on, for this run of the app and in the saved state.
@@ -210,14 +217,14 @@ export function renderOpening(root, opening, tree) {
 
   function analyse(node) {
     evalBar.hidden = !engineOn;
-    root.classList.toggle('engine', engineOn); // makes room for the eval bar and lines (style.css)
+    // Room for the eval bar and the lines (style.css), which has a row for each line from the
+    // start, so that the lines' box doesn't grow as they arrive.
+    root.classList.toggle('engine', engineOn);
+    root.style.setProperty('--rows', engine.settings().lines);
     if (!engineOn) {
       engineLines.replaceChildren();
       return;
     }
-    // The lines' box has a row for each line from the start (style.css), so that it doesn't grow as
-    // they arrive.
-    engineLines.style.setProperty('--rows', engine.settings().lines);
     const end = gameEnd(position(node.fen));
     engineLines.replaceChildren(h('p.muted', {}, end || 'Analysing…'));
     if (end) {
@@ -245,7 +252,8 @@ export function renderOpening(root, opening, tree) {
     });
   }
 
-  // Saving ends the running engine, so the next analysis starts one with the new settings.
+  // Saving changed settings ends the running engine, so the next analysis starts one with the new
+  // settings.
   function openEngineSettings() {
     const current = engine.settings();
     const choice = (label, name, values, unit = '') => {
@@ -276,6 +284,7 @@ export function renderOpening(root, opening, tree) {
         lines: Number(values.get('lines')),
         memory: Number(values.get('memory')),
       };
+      if (Object.keys(settings).every(name => settings[name] === current[name])) return;
       const message = 'There is not enough storage space left to save these settings.';
       if (!trySaving(() => store.saveEngineSettings(settings), error, message)) {
         event.preventDefault();

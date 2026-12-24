@@ -23,9 +23,12 @@ export function showPage(name, render, ...args) {
   return { root, boardEl: root.querySelector('.board'), leave };
 }
 
+// The id of the opening that openingOf() makes, which the page's addresses name.
+export const OPENING_ID = 'op1';
+
 // An opening as store.js lists it, with the move tree of its PGN.
 export const openingOf = (pgn, colour = 'white') => [
-  { id: 'op1', name: 'Test opening', colour },
+  { id: OPENING_ID, name: 'Test opening', colour },
   parseRepertoire(pgn),
 ];
 

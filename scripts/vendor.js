@@ -16,10 +16,9 @@ copy(
 );
 copy('chessops/dist', 'chessops', file => !/\.(d\.ts|map)$/.test(file));
 copy('@badrap/result/dist/mjs/index.mjs', 'result.js');
+// Under a name without its version, which only this script has to know. The script loads the
+// .wasm file of its own name.
 for (const ext of ['js', 'wasm']) {
-  copy(
-    `stockfish/bin/stockfish-19-lite-single.${ext}`,
-    `stockfish/stockfish-19-lite-single.${ext}`,
-  );
+  copy(`stockfish/bin/stockfish-19-lite-single.${ext}`, `stockfish/stockfish.${ext}`);
 }
 console.log('Copied the libraries into ' + out);

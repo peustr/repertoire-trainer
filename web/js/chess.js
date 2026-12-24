@@ -1,12 +1,10 @@
 // Chess on top of chessops: the PGN merged into one move tree, its lines, and moves as SAN and FEN.
-import { Chess, castlingSide, normalizeMove } from 'chessops/chess.js';
+import { Chess, castlingSide, equalsIgnoreMoves, normalizeMove } from 'chessops/chess.js';
 import { chessgroundDests } from 'chessops/compat.js';
-import { makeFen, parseFen } from 'chessops/fen.js';
+import { INITIAL_FEN, makeFen, parseFen } from 'chessops/fen.js';
 import { parsePgn, startingPosition } from 'chessops/pgn.js';
 import { makeSanAndPlay, parseSan } from 'chessops/san.js';
 import { kingCastlesTo, makeSquare, parseSquare, parseUci } from 'chessops/util.js';
-
-const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 // A node of the move tree is a move and the position it leads to:
 //   san       the move in SAN, such as "Nf3"
@@ -17,12 +15,14 @@ const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 //   glyphs    its annotation symbols, such as '!?'
 //   children  the moves played next, the main line first
 //   parent    the node before
-// A node where a game's line ends also has an `introduction`: the comments before the first move
-// of each game whose line ends there, joined, which the drill shows at the start of the line.
+// A leaf also has an `introduction`, which the drill shows at the start of its line: the comments
+// before the first move of each game whose moves end on the way to the leaf, joined. A game's moves
+// end where it has no more, or before a move that can't be played.
 // The root is the start position, with no san, move or glyphs; its comment joins the comments
 // before the first move of each game. It also records what the tree leaves out: `illegalMoves`
 // lists the moves it can't play (illegal ones, and null moves), and `skippedGames` counts the
 // games that start from another position.
+// The opening page adds the moves of a scratch line as nodes marked `scratch`.
 export const newNode = (parent, played) => ({
   ...played,
   ply: parent.ply + 1,
@@ -68,11 +68,15 @@ export function boardMove(fen, from, to) {
   return play(pos, normalizeMove(pos, move));
 }
 
-// The child of `node` that a board move reaches. Matching the squares as well finds an
-// under-promotion, which the board plays as a queen promotion.
-export const findChild = (node, played, from, to) =>
+// Whether a board move (see boardMove) plays a node's move: it reaches the same position, or it
+// moves between the same squares, as the board's promotion to a queen does for an under-promotion.
+export const playsMove = (node, played) =>
+  node.fen === played.fen || (node.move[0] === played.move[0] && node.move[1] === played.move[1]);
+
+// The child of `node` that a board move plays; one that reaches the same position comes first.
+export const findChild = (node, played) =>
   node.children.find(child => child.fen === played.fen) ||
-  node.children.find(child => child.move[0] === from && child.move[1] === to);
+  node.children.find(child => playsMove(child, played));
 
 // Symbols for the PGN's numeric annotation glyphs ($1 is "!"): the ones Lichess's study editor
 // offers (lichess-org/scalachess, format/pgn/Glyph.scala). Other glyphs aren't shown.
@@ -106,43 +110,46 @@ const GLYPHS = {
 // Merges every game of the PGN that starts from the initial position into one tree (see newNode).
 export function parseRepertoire(text) {
   const root = {
-    fen: START,
+    fen: INITIAL_FEN,
     ply: 0,
     comment: '',
     children: [],
     parent: null,
-    illegalMoves: [],
     skippedGames: 0,
   };
-  // What the games read so far add up to: the moves that can't be played, and each node's
-  // comments and introductions (see addComments).
-  const merge = { illegalMoves: root.illegalMoves, comments: new Map(), introductions: new Map() };
+  // What the games read so far add up to (see addComments): the moves that can't be played, each
+  // node's comments, and the introductions of the games whose moves end at a node.
+  const merge = { illegalMoves: new Set(), comments: new Map(), introductions: new Map() };
+  const initial = Chess.default();
   for (const game of parsePgn(text)) {
     const start = startingPosition(game.headers);
-    if (start.isErr || positionKey(makeFen(start.value.toSetup())) !== positionKey(START)) {
+    if (start.isErr || !equalsIgnoreMoves(start.value, initial)) {
       root.skippedGames++;
       continue;
     }
     root.comment = addComments(merge.comments, root, game.comments);
-    addMoves(root, game.moves, game.comments, merge);
+    addMoves(root, initial, game.moves, game.comments, merge);
   }
-  root.illegalMoves = [...new Set(root.illegalMoves)];
+  root.illegalMoves = [...merge.illegalMoves];
+  // A game without moves adds only its introduction, to the root's comment.
+  for (const child of root.children) introduceLines(child, new Set(), merge.introductions);
   return root;
 }
 
 // Adds the moves after a chessops PGN node to a tree node, merging moves that are already there.
-// `introduction` is the comments before the game's first move.
-function addMoves(node, pgnNode, introduction, merge) {
-  const pos = position(node.fen);
-  let lineEnds = !pgnNode.children.length;
+// `pos` is the tree node's position, which stays as it is; `introduction` is the comments before
+// the game's first move.
+function addMoves(node, pos, pgnNode, introduction, merge) {
+  let movesEnd = !pgnNode.children.length;
   for (const child of pgnNode.children) {
     const move = parseSan(pos, child.data.san);
     if (!move) {
-      merge.illegalMoves.push(`${moveNumber(node.ply + 1)} ${child.data.san}`);
-      lineEnds = true; // the line stops before the move
+      merge.illegalMoves.add(`${moveNumber(node.ply + 1)} ${child.data.san}`);
+      movesEnd = true; // the game's moves stop before this one
       continue;
     }
-    const played = play(pos.clone(), move);
+    const after = pos.clone();
+    const played = play(after, move);
     let next = node.children.find(existing => existing.fen === played.fen);
     if (!next) node.children.push((next = newNode(node, played)));
     const comments = [...(child.data.startingComments || []), ...(child.data.comments || [])];
@@ -151,18 +158,30 @@ function addMoves(node, pgnNode, introduction, merge) {
       const glyph = GLYPHS[nag];
       if (glyph && !next.glyphs.includes(glyph)) next.glyphs.push(glyph);
     }
-    addMoves(next, child, introduction, merge);
+    addMoves(next, after, child, introduction, merge);
   }
-  if (lineEnds) node.introduction = addComments(merge.introductions, node, introduction);
+  if (movesEnd) addComments(merge.introductions, node, introduction);
+}
+
+// Gives each leaf at or below `node` its introduction (see newNode). `above` holds those of the
+// games whose moves end before `node`; `introductions` maps a node to those that end there.
+function introduceLines(node, above, introductions) {
+  const here = new Set([...above, ...(introductions.get(node) || [])]);
+  if (!node.children.length) node.introduction = [...here].join(' ');
+  for (const child of node.children) introduceLines(child, here, introductions);
 }
 
 // Adds comments to those that `added` (a map from a node to a set) has for a node, and returns
-// them all, joined. A comment that it has already is left out, and so are commands in comments,
-// such as Lichess's arrows ("[%cal Gc4f7]") and clock times.
+// them all, joined. Commands in comments, such as Lichess's arrows ("[%cal Gc4f7]") and clock
+// times, are left out, and each run of spaces and line breaks becomes one space, so that a comment
+// that two games wrap differently is one comment. A comment that `added` has already is left out.
 function addComments(added, node, comments) {
   const all = added.get(node) || new Set();
   for (const comment of comments || []) {
-    const text = comment.replace(/\[%[^\]]*\]/g, '').trim();
+    const text = comment
+      .replace(/\[%[^\]]*\]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (text) all.add(text);
   }
   added.set(node, all);

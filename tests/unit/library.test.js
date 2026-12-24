@@ -16,19 +16,21 @@ const pgnField = () => page.getByPlaceholder('…or paste PGN here');
 const dialog = () => page.getByRole('dialog');
 
 describe('the list', () => {
-  test('shows each opening with its colour, its number of lines and what its PGN left out', () => {
-    store.addOpening({ name: 'Italian', colour: 'white', ...SUMMARY, lineCount: 2 }, ITALIAN_PGN);
+  test('shows each opening as added, with its colour, its lines and what its PGN left out', () => {
     store.addOpening(
       { name: 'Sicilian', colour: 'black', lineCount: 1, illegalMoveCount: 2, skippedGameCount: 1 },
       '1. e4 c5 *',
     );
+    store.addOpening({ name: 'Italian', colour: 'white', ...SUMMARY, lineCount: 2 }, ITALIAN_PGN);
 
     showLibrary();
 
     expect(cards()).toEqual([
-      'Italian\nWhite · 2 lines',
       'Sicilian\nBlack · 1 line\n2 illegal moves · 1 game left out',
+      'Italian\nWhite · 2 lines',
     ]);
+    const dots = [...document.querySelectorAll('.card .dot')].map(dot => dot.classList[1]);
+    expect(dots).toEqual(['black', 'white']);
   });
 
   test('says when there are no openings yet', async () => {
@@ -144,6 +146,7 @@ describe('adding an opening', () => {
 
     await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
     await expect.element(nameField()).toHaveValue('Italian');
+    expect(document.querySelector('dialog .error').textContent).toBe('');
   });
 
   test('says so when the chosen file can’t be read, as a cloud file offline', async () => {
@@ -189,7 +192,9 @@ describe('adding an opening', () => {
       field.dispatchEvent(new Event('input'));
     };
 
-    type('1. e4 e5 2. Ke3 *');
+    type('1. e4 e5 2. Ke3');
+    vi.advanceTimersByTime(200);
+    type('1. e4 e5 2. Ke3 *'); // typing again starts the pause again
     vi.advanceTimersByTime(299);
     expect(note()).toBe('');
     vi.advanceTimersByTime(1);
@@ -277,14 +282,57 @@ describe('adding an opening', () => {
   });
 
   test('opens a file chosen during an Android restart, while the library is shown', async () => {
-    const { leave } = showLibrary();
+    showLibrary();
 
-    window.appOpenFile(btoa(ITALIAN_PGN), 'Italian.pgn');
+    expect(window.appOpenFile(btoa(ITALIAN_PGN), 'Italian.pgn')).toBe(true); // the page has it
     await expect.element(nameField()).toHaveValue('Italian');
     await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+  });
 
-    leave();
-    expect(window.appOpenFile).toBeUndefined();
+  test('opens a file chosen during an Android restart in place of an open dialog', async () => {
+    showLibrary();
+    await button('Add opening').click(); // opened again while the file was being read
+
+    window.appOpenFile(btoa(ITALIAN_PGN), 'Italian.pgn');
+
+    expect(document.querySelectorAll('dialog[open]')).toHaveLength(1);
+    await expect.element(nameField()).toHaveValue('Italian');
+  });
+
+  test('says so when a file chosen during an Android restart could not be read', async () => {
+    showLibrary();
+
+    window.appOpenFile(null, 'Huge.pgn');
+
+    await expect.element(page.getByText('Could not read this file.')).toBeVisible();
+    await expect.element(pgnField()).toHaveValue('');
+  });
+
+  test('refuses to add an opening whose name was left empty', async () => {
+    showLibrary();
+
+    await button('Add opening').click();
+    await pgnField().fill(ITALIAN_PGN);
+    await button('Add').click();
+
+    await expect.element(dialog()).toBeVisible();
+    expect(nameField().element().validationMessage).toBe('Enter a name.');
+    expect(store.openings()).toEqual([]);
+  });
+
+  test('scrolls the list to show a new opening below the others', async () => {
+    for (let i = 1; i <= 12; i++)
+      store.addOpening({ name: `Opening ${i}`, colour: 'white', ...SUMMARY }, ITALIAN_PGN);
+    showLibrary();
+
+    await button('Add opening').click();
+    await pgnField().fill(ITALIAN_PGN);
+    await nameField().fill('Italian');
+    await button('Add').click();
+
+    const list = document.querySelector('.scroll').getBoundingClientRect();
+    const card = [...document.querySelectorAll('.card')].at(-1).getBoundingClientRect();
+    expect(card.top >= list.top && card.bottom <= list.bottom).toBe(true);
   });
 });
 
@@ -296,7 +344,7 @@ describe('renaming and deleting', () => {
     showLibrary();
 
     await button('Rename').click();
-    await userEvent.keyboard('Giuoco Piano');
+    await userEvent.keyboard('  Giuoco Piano ');
     await button('Save').click();
 
     await expect.element(dialog()).not.toBeInTheDocument();

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The knight of ic_launcher_foreground.xml for themed icons, which Android draws from the alpha
+     channel alone: the eye, the nostril and the mane line are cut out of the clip (wound against
+     the square, so that they are holes in it) rather than drawn in cream. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="1.35" android:scaleY="1.35" android:translateX="24.2" android:translateY="22.95">
+        <clip-path
+            android:pathData="M0 0H45V45H0z M10.25 25.5a1.25 1.25 0 1 0-2.5 0 1.25 1.25 0 1 0 2.5 0z M15.5825 16.125a1.25 2.25 30 1 0-2.165-1.25 1.25 2.25 30 1 0 2.165 1.25z M24.55 10.4l-.45 1.45.5.15c3.15 1 5.65 2.49 7.9 6.75S35.75 29.06 35.25 39l-.05.5h2.25l.05-.5c.5-10.06-.88-16.85-3.25-21.34-2.37-4.49-5.79-6.64-9.19-7.16l-.51-.1z" />
+        <path android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" />
+        <path android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" />
+    </group>
+</vector>

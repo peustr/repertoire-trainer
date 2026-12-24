@@ -95,18 +95,28 @@ export function showComment(box, text) {
   box.scrollTop = 0;
 }
 
-// Pages opened with openPage() are marked, so goBack() returns to them. A page reached another way
-// (an address typed in a desktop browser) goes back to its parent: a drill to its opening, an
-// opening to the library.
-export function openPage(path) {
-  history.pushState({ openedInApp: true }, '', '#/' + path);
+// A page's address: #/ for the library, #/opening/<id> for an opening and #/drill/<id> for its
+// drill.
+export const pageAddress = (page, id) => (page ? `#/${page}/${id}` : '#/');
+
+// The page and opening id that the current address names.
+export function addressedPage() {
+  const [page, id] = location.hash.slice(2).split('/');
+  return { page, id };
+}
+
+// A page opened with openPage() is marked, so that goBack() returns from it to the page before.
+// A page reached another way (an address typed in a desktop browser) goes back to its parent: a
+// drill to its opening, an opening to the library.
+export function openPage(page, id) {
+  history.pushState({ openedInApp: true }, '', pageAddress(page, id));
   dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
 export function goBack() {
-  const [page, id] = location.hash.slice(2).split('/');
+  const { page, id } = addressedPage();
   if (history.state?.openedInApp) history.back();
-  else location.replace(page === 'drill' ? '#/opening/' + id : '#/');
+  else location.replace(page === 'drill' ? pageAddress('opening', id) : pageAddress());
 }
 
 // A page keeps its progress in its history entry, which survives Android restarting the app
@@ -125,15 +135,15 @@ export function makeBoard(el, orientation, onMove) {
     premovable: { enabled: false },
     drawable: { enabled: false },
   });
+  let shownFen = null;
   return {
-    cg,
-
     // Puts a tree node's position on the board. If `movable`, the side to move can play; `arrow`
-    // is a [from, to] move to draw. A piece selected by a tap is let go: chessground would keep it
-    // selected, with its moves, in the new position.
+    // is a [from, to] move to draw. A new position lets go of a piece selected by a tap, which
+    // chessground would keep selected, with its moves, in the new position.
     show(node, { movable = false, arrow = null } = {}) {
       const pos = position(node.fen);
-      cg.selectSquare(null);
+      if (node.fen !== shownFen) cg.selectSquare(null);
+      shownFen = node.fen;
       cg.set({
         fen: node.fen,
         turnColor: pos.turn,
@@ -146,6 +156,16 @@ export function makeBoard(el, orientation, onMove) {
       });
       cg.setAutoShapes(arrow ? [{ orig: arrow[0], dest: arrow[1], brush: 'green' }] : []);
     },
+
+    // Turns the board round. Chessground lets go of a selected piece, which is selected again.
+    flip() {
+      const selected = cg.state.selected;
+      cg.toggleOrientation();
+      if (selected) cg.selectSquare(selected);
+    },
+
+    // The colour at the bottom of the board.
+    orientation: () => cg.state.orientation,
 
     // Flashes the board red (style.css, .wrong). Reading offsetWidth between taking the class off
     // and putting it back makes the browser lay the board out in between, so the animation starts

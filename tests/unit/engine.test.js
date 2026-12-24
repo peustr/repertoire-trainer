@@ -5,9 +5,8 @@ import * as store from '../../web/js/store.js';
 import { freshCopy } from './helpers/modules.js';
 import { nextFrame } from './helpers/frame.js';
 import { fakeStockfish, info, setPageHidden } from './helpers/stockfish.js';
+import { AFTER_E4, START } from './helpers/positions.js';
 
-const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-const AFTER_E4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
 const SEARCH_START = [`position fen ${START}`, 'go depth 20'];
 const SEARCH_AFTER_E4 = [`position fen ${AFTER_E4}`, 'go depth 20'];
 const READY_TIMEOUT_MS = 10_000;
@@ -42,7 +41,7 @@ describe('starting', () => {
   test('starts the lite single-threaded Stockfish with the default settings, then searches', () => {
     analyse(START);
 
-    expect(stockfish.worker.url).toBe('vendor/stockfish/stockfish-19-lite-single.js');
+    expect(stockfish.worker.url).toBe('vendor/stockfish/stockfish.js');
     expect(newCommands()).toEqual([
       'uci',
       'setoption name Hash value 32',
@@ -88,6 +87,20 @@ describe('starting', () => {
 
     stockfish.say('readyok');
     vi.advanceTimersByTime(10 * READY_TIMEOUT_MS);
+
+    expect(updates).toEqual([]);
+    expect(stockfish.worker.terminated).toBe(false);
+  });
+
+  test("leaves the next Stockfish to its own wait when one is ended before it's ready", () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    analyse(START);
+    engine.quit();
+    vi.advanceTimersByTime(READY_TIMEOUT_MS / 2);
+
+    const updates = analyse(START);
+    stockfish.say('readyok');
+    vi.advanceTimersByTime(READY_TIMEOUT_MS);
 
     expect(updates).toEqual([]);
     expect(stockfish.worker.terminated).toBe(false);
@@ -156,7 +169,10 @@ describe('moving on', () => {
 
     const after = analyse(AFTER_E4);
     expect(newCommands()).toEqual(['stop']);
-    stockfish.say(info(6, { cp: 35, pv: 'd2d4' }), 'bestmove d2d4 ponder d7d5');
+    // Stockfish ends a stopped search a few milliseconds later, so a frame can come in between.
+    stockfish.say(info(6, { cp: 35, pv: 'd2d4' }));
+    await nextFrame();
+    stockfish.say('bestmove d2d4 ponder d7d5');
     expect(newCommands()).toEqual(SEARCH_AFTER_E4);
     await nextFrame();
     expect(before).toEqual([]);
@@ -180,6 +196,17 @@ describe('moving on', () => {
     analyse(AFTER_E4);
     expect(stockfish.workers).toHaveLength(1);
     expect(newCommands()).toEqual(SEARCH_AFTER_E4);
+  });
+
+  test('stop() also drops a position that waits for the search before it to end', () => {
+    analyse(START);
+    analyse(AFTER_E4);
+    engine.stop();
+    newCommands();
+
+    stockfish.say('bestmove e2e4');
+
+    expect(newCommands()).toEqual([]);
   });
 
   test('quit() ends Stockfish; the next analysis starts one with the settings then', () => {
@@ -229,6 +256,33 @@ describe('the same position again', () => {
     expect(after).toEqual([found]);
   });
 
+  test('shows a position searched to the end at once, after others, without a search', async () => {
+    analyse(START);
+    stockfish.say(info(20, { cp: 25, pv: 'e2e4' }), 'bestmove e2e4');
+    analyse(AFTER_E4);
+    newCommands();
+
+    const back = analyse(START);
+
+    expect(newCommands()).toEqual(['stop']);
+    expect(back).toEqual([[{ depth: 20, cp: 25, pv: ['e2e4'] }]]);
+    stockfish.say(info(4, { cp: -30, pv: 'e7e5' }), 'bestmove e7e5');
+    await nextFrame();
+    expect(newCommands()).toEqual([]);
+    expect(back).toHaveLength(1);
+  });
+
+  test('searches a position again once Stockfish has been ended: its settings may change', () => {
+    analyse(START);
+    stockfish.say(info(20, { cp: 25, pv: 'e2e4' }), 'bestmove e2e4');
+
+    engine.quit();
+    analyse(START);
+
+    expect(stockfish.workers).toHaveLength(2);
+    expect(stockfish.worker.received.slice(-2)).toEqual(SEARCH_START);
+  });
+
   test('searches it again when its last search was stopped before the end', () => {
     analyse(START);
     stockfish.say(info(10, { cp: 25, pv: 'e2e4' }));
@@ -243,6 +297,28 @@ describe('the same position again', () => {
 });
 
 describe('while the app is out of sight', () => {
+  test('starts nothing for a position asked for while out of sight, until the app is back', () => {
+    setPageHidden(true);
+    analyse(START);
+    expect(stockfish.workers).toHaveLength(0);
+
+    setPageHidden(false);
+
+    expect(newCommands().slice(-2)).toEqual(SEARCH_START);
+  });
+
+  test('ends no more searches once Stockfish is ended while out of sight', () => {
+    analyse(START);
+    setPageHidden(true);
+    engine.quit();
+    newCommands();
+
+    setPageHidden(false);
+
+    expect(stockfish.workers).toHaveLength(1);
+    expect(newCommands()).toEqual([]);
+  });
+
   test('stops searching, and searches the same position again when the app is back', async () => {
     const updates = analyse(START);
     newCommands();

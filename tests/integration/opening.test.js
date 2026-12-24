@@ -23,6 +23,8 @@ const activeMove = page => page.locator('.active');
 const expectBoard = (page, fen) => expect.poll(() => boardPlacement(page)).toBe(fen);
 const stockfishSwitch = page => page.locator('label.switch');
 const engineLines = page => page.locator('.engine-lines .line');
+// How long the real Stockfish may take to start and reach its first lines, on a slow CI machine.
+const SEARCH_TIME = { timeout: 30_000 };
 
 test('browses an opening', async ({ page }) => {
   await openItalian(page);
@@ -71,20 +73,20 @@ test('analyses the positions with Stockfish', async ({ page }) => {
 
   await stockfishSwitch(page).click();
   await expect(page.locator('.eval')).toBeVisible();
-  await expect(engineLines(page)).toHaveCount(3, { timeout: 30_000 });
+  expect(page.workers()).toHaveLength(1);
+  await expect(engineLines(page)).toHaveCount(3, SEARCH_TIME);
   for (const line of await engineLines(page).all()) {
     await expect(line.locator('.score')).toHaveText(/^([+-]?\d+\.\d|#-?\d+)$/);
     await expect(line.locator('.pv')).toHaveText(/^1\. \S+/);
     await expect(line.locator('.depth')).toHaveText(/^d\d+$/);
   }
   await button(page, 'Next move').click();
-  await expect(engineLines(page).first().locator('.pv')).toHaveText(/^1\.\.\. \S+/, {
-    timeout: 30_000,
-  });
+  await expect(engineLines(page).first().locator('.pv')).toHaveText(/^1\.\.\. \S+/, SEARCH_TIME);
 
   await stockfishSwitch(page).click();
   await expect(engineLines(page)).toHaveCount(0);
   await expect(page.locator('.eval')).toBeHidden();
+  await expect.poll(() => page.workers().length).toBe(0); // its memory freed
 });
 
 test("changes Stockfish's settings", async ({ page }) => {
@@ -101,7 +103,7 @@ test("changes Stockfish's settings", async ({ page }) => {
   await button(page, 'Save').click();
   await stockfishSwitch(page).click();
 
-  await expect(engineLines(page).locator('.depth')).toHaveText(['d12'], { timeout: 30_000 });
+  await expect(engineLines(page).locator('.depth')).toHaveText(['d12'], SEARCH_TIME);
   await page.waitForTimeout(1000); // Stockfish would pass depth 12 in that time if it went on
   await expect(engineLines(page).locator('.depth')).toHaveText(['d12']);
   await page.reload();

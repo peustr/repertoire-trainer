@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <!-- allowBackup: Android's own backup of app data, where the phone has it on, may include the
+         openings. -->
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -8,11 +10,12 @@
         android:theme="@style/AppTheme">
         <!-- Portrait, as the app is made for phones. Android 16 ignores this on large screens,
              where the page stays a phone-wide column in the middle, so Lint's warnings about it
-             are turned off. The activity handles size and theme changes itself: the page lays
-             itself out again, without restarting. -->
+             are turned off. The activity handles size, display size and theme changes itself: the
+             page lays itself out again, without restarting. adjustResize makes Android report the
+             keyboard's height, which the activity keeps the page clear of (MainActivity.kt). -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode"
             android:exported="true"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize"

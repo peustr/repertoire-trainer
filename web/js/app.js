@@ -5,10 +5,11 @@ import { renderDrill } from './drill.js';
 import { renderLibrary } from './library.js';
 import { renderOpening } from './opening.js';
 import * as store from './store.js';
-import { goBack } from './ui.js';
+import { addressedPage, goBack, pageAddress } from './ui.js';
 
 const pages = { opening: renderOpening, drill: renderDrill };
 const app = document.getElementById('app');
+let shownPage = null; // 'library', 'opening' or 'drill'
 let cleanup = null;
 
 // The last opening's move tree, which its opening and drill pages share. An opening's PGN never
@@ -22,20 +23,27 @@ function route() {
   cleanup?.();
   cleanup = null;
   app.replaceChildren();
-  const [page, id] = location.hash.slice(2).split('/');
-  if (!pages[page]) {
-    app.className = 'library';
-    cleanup = renderLibrary(app);
+  const { page, id } = addressedPage();
+  // Any other address is the library's. (Object.hasOwn leaves out names such as "constructor",
+  // which every object has.)
+  if (!Object.hasOwn(pages, page)) {
+    show('library', renderLibrary);
     return;
   }
   const opening = store.opening(id);
   if (!opening) {
-    location.replace('#/'); // a deleted opening's address
+    location.replace(pageAddress()); // a deleted opening's address
     return;
   }
   if (loaded.id !== id) loaded = { id, tree: parseRepertoire(store.pgn(id)) };
+  show(page, pages[page], opening, loaded.tree);
+}
+
+// Renders a page into #app, whose class is the page's name, which the styles lay out.
+function show(page, render, ...args) {
+  shownPage = page;
   app.className = page;
-  cleanup = pages[page](app, opening, loaded.tree);
+  cleanup = render(app, ...args);
 }
 
 // Android's back button (MainActivity.kt): closes a dialog or goes back a page. Returns false on
@@ -43,7 +51,7 @@ function route() {
 window.appBack = () => {
   const dialog = document.querySelector('dialog[open]');
   if (dialog) dialog.close();
-  else if (app.className !== 'library') goBack();
+  else if (shownPage !== 'library') goBack();
   else return false;
   return true;
 };

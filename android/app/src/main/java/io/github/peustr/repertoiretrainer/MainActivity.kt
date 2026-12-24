@@ -20,9 +20,12 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.os.BundleCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import androidx.webkit.WebViewAssetLoader
+import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 
 // Hosts the web app, bundled as assets and served from
@@ -35,16 +38,22 @@ class MainActivity : ComponentActivity() {
     // The callback of the page's file input while the picker is open.
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
-    // A file picked while Android restarted the app, waiting for the page to load.
+    // A file picked while Android restarted the app or the page, waiting for the new page to take
+    // it; sendingFile while it is read and handed over.
     private var fileForReloadedPage: Uri? = null
+    private var sendingFile = false
     private var pageLoaded = false
 
-    // Set when the page's process has ended, so that the restarted activity starts afresh.
+    // Set when the page's process has ended: the WebView can't be used any more.
     private var pageProcessGone = false
 
+    // The page's state as last saved, which a restarted activity gives back to the page; null once
+    // the page's process has ended with the app on screen, so that it starts afresh.
+    private var pageState: Bundle? = null
+
     // The PGN picker accepts any file type, because Android often doesn't recognise .pgn. If
-    // Android restarted the app while the picker was open, the page that asked is gone: the file
-    // goes to the reloaded page instead.
+    // Android restarted the app, or ended the page's process, while the picker was open, the page
+    // that asked is gone: the file goes to the reloaded page instead.
     private val pickFile =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             val callback = fileChooserCallback
@@ -64,13 +73,12 @@ class MainActivity : ComponentActivity() {
             SystemBarStyle.dark(Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
-        val paper = getColor(R.color.paper)
         web =
             WebView(this).apply {
-                // Transparent, so that the paper behind it shows until the page draws. With an
-                // opaque colour, the WebView shows #121212 (Chromium's background for a page in a
-                // dark colour scheme) for about 0.4 s on a cold start, before the page's first
-                // frame.
+                // Transparent, so that the window's paper colour (themes.xml) shows until the page
+                // draws. With an opaque colour, the WebView shows #121212 (Chromium's background
+                // for a page in a dark colour scheme) for about 0.4 s on a cold start, before the
+                // page's first frame.
                 setBackgroundColor(Color.TRANSPARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
@@ -79,11 +87,7 @@ class MainActivity : ComponentActivity() {
             }
 
         // Keep the page clear of the status bar, navigation bar, display cutout and keyboard.
-        val root =
-            FrameLayout(this).apply {
-                setBackgroundColor(paper)
-                addView(web)
-            }
+        val root = FrameLayout(this).apply { addView(web) }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(INSET_TYPES)
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -106,28 +110,41 @@ class MainActivity : ComponentActivity() {
 
         // After Android restarted the app (to free memory, or for a new font size), the page comes
         // back where it was: each page keeps its progress in its history entry.
-        if (savedInstanceState?.let { web.restoreState(it) } == null) {
+        pageState = savedInstanceState?.getBundle(PAGE_STATE)
+        fileForReloadedPage = savedInstanceState?.let {
+            BundleCompat.getParcelable(it, PICKED_FILE, Uri::class.java)
+        }
+        if (pageState?.let { web.restoreState(it) } == null) {
             web.loadUrl("https://appassets.androidplatform.net/assets/index.html")
         }
     }
 
     // While the app is out of sight, the WebView's timers and work that can wait are paused. (The
-    // page stops Stockfish's search itself, when it is hidden.)
-    override fun onPause() {
-        web.onPause()
-        web.pauseTimers()
-        super.onPause()
+    // page stops Stockfish's search itself, when it is hidden.) A page whose process ended while
+    // the app was out of sight starts again once the app is back (see onRenderProcessGone).
+    override fun onStart() {
+        super.onStart()
+        if (pageProcessGone) {
+            recreate()
+        } else {
+            web.resumeTimers()
+            web.onResume()
+        }
     }
 
-    override fun onResume() {
-        super.onResume()
-        web.resumeTimers()
-        web.onResume()
+    override fun onStop() {
+        if (!pageProcessGone) {
+            web.onPause()
+            web.pauseTimers()
+        }
+        super.onStop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (!pageProcessGone) web.saveState(outState)
+        if (!pageProcessGone) pageState = Bundle().also { web.saveState(it) }
+        outState.putBundle(PAGE_STATE, pageState)
+        outState.putParcelable(PICKED_FILE, fileForReloadedPage)
     }
 
     // Ends the page and its process, Stockfish included, rather than leaving them to Android.
@@ -137,17 +154,47 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    // Hands a file picked across a restart to the page's Add dialog, once the page has loaded.
+    // Hands a file picked across a restart to the page, once the page has loaded. It is read off
+    // the main thread. A file that can't be read, or that is larger than any PGN (a video picked
+    // by mistake, which could use up the app's memory), reaches the page as null, and the Add
+    // dialog says it couldn't be read. The file waits until the page answers that it has it: if
+    // the page goes first (its process ended, or Android restarted the app), the activity starts
+    // again and the new page gets it. Opening the picker again drops it: the user chooses anew (see
+    // onShowFileChooser).
     private fun sendFileToReloadedPage() {
-        val uri = fileForReloadedPage?.takeIf { pageLoaded } ?: return
-        fileForReloadedPage = null
-        val bytes =
-            runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }
-                .getOrNull() ?: return
-        val data = JSONObject.quote(Base64.encodeToString(bytes, Base64.NO_WRAP))
-        val name = JSONObject.quote(displayName(uri) ?: "PGN")
-        web.evaluateJavascript("window.appOpenFile?.($data, $name)", null)
+        val uri = fileForReloadedPage?.takeIf { pageLoaded && !sendingFile } ?: return
+        sendingFile = true
+        Thread {
+            val bytes = runCatching { readAtMost(uri, MAX_FILE_BYTES) }.getOrNull()
+            val data = bytes?.let { JSONObject.quote(Base64.encodeToString(it, Base64.NO_WRAP)) }
+            val name = JSONObject.quote(displayName(uri) ?: "PGN")
+            runOnUiThread {
+                if (isDestroyed || !pageLoaded) return@runOnUiThread
+                if (fileForReloadedPage != uri) {
+                    sendingFile = false
+                    return@runOnUiThread
+                }
+                web.evaluateJavascript("window.appOpenFile($data, $name)") { hasIt ->
+                    sendingFile = false
+                    if (hasIt == "true") fileForReloadedPage = null
+                }
+            }
+        }.start()
     }
+
+    // A file's bytes, or null if it can't be opened or has more than `limit`.
+    private fun readAtMost(uri: Uri, limit: Int): ByteArray? =
+        contentResolver.openInputStream(uri)?.use { input ->
+            val bytes = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                bytes.write(buffer, 0, read)
+                if (bytes.size() > limit) return null
+            }
+            bytes.toByteArray()
+        }
 
     private fun displayName(uri: Uri): String? = runCatching {
         val columns = arrayOf(OpenableColumns.DISPLAY_NAME)
@@ -171,17 +218,23 @@ class MainActivity : ComponentActivity() {
         }
 
         // Android ended the page's process to free memory, or it crashed: this WebView can't be
-        // used any more, so the activity starts again with a new one. With the app on screen, the
-        // page starts on the library rather than where it was, which could end the same way
-        // (Stockfish with more memory than the phone can spare). With the app out of sight,
-        // Android gives the new activity the state it saved when the app went out of sight, so
-        // the page comes back where it was.
+        // used any more, so the activity starts again with a new one. With the app on screen, that
+        // happens now, and the page starts on the library rather than where it was, which could
+        // end the same way (Stockfish with more memory than the phone can spare). With the app out
+        // of sight, it waits for the app to be back (onStart), so as not to take memory again
+        // while the app isn't used, and the page comes back where it was when the app went out of
+        // sight. A file picked meanwhile goes to the new page.
         override fun onRenderProcessGone(
             view: WebView?,
             detail: RenderProcessGoneDetail?
         ): Boolean {
             pageProcessGone = true
-            recreate()
+            pageLoaded = false
+            fileChooserCallback = null
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                pageState = null
+                recreate()
+            }
             return true
         }
 
@@ -200,12 +253,17 @@ class MainActivity : ComponentActivity() {
         ): Boolean {
             fileChooserCallback?.onReceiveValue(null)
             fileChooserCallback = callback
+            fileForReloadedPage = null // the user chooses again, rather than wait for that one
             pickFile.launch("*/*")
             return true
         }
     }
 
     companion object {
+        private const val PAGE_STATE = "page"
+        private const val PICKED_FILE = "file"
+        private const val MAX_FILE_BYTES = 10 * 1024 * 1024 // far more than any PGN of openings
+
         private val INSET_TYPES =
             WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.displayCutout() or

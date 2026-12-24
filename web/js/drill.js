@@ -1,6 +1,14 @@
 // Drill page: runs every line of an opening from move 1. The app plays the opponent's moves and the
 // user plays their own from memory.
-import { boardMove, lines, moveNumber, movedBy, movesByPosition, positionKey } from './chess.js';
+import {
+  boardMove,
+  lines,
+  moveNumber,
+  movedBy,
+  movesByPosition,
+  playsMove,
+  positionKey,
+} from './chess.js';
 import {
   goBack,
   h,
@@ -49,7 +57,7 @@ export function renderDrill(root, opening, tree) {
     madeMistake = false;
     title.textContent = `Line ${lineIndex + 1} of ${drillLines.length}`;
     savePageState({ line: lineIndex, mistakes: linesWithMistakes });
-    showComment(comment, line.at(-1).introduction); // of the games the line comes from (chess.js)
+    showComment(comment, line.at(-1).introduction); // see newNode in chess.js
     nextTurn();
   }
 
@@ -72,13 +80,12 @@ export function renderDrill(root, opening, tree) {
     nextTurn();
   }
 
-  // The expected move goes on. Another move of the repertoire is pointed out and isn't a mistake;
-  // any other move is, and snaps back with a red flash.
+  // The expected move goes on. Any other move snaps back: another move of the repertoire is
+  // pointed out and isn't a mistake; a move outside it is, and flashes red.
   function onMove(from, to) {
     const expected = expectedMove();
     const played = boardMove(node.fen, from, to);
-    const sameSquares = expected.move[0] === from && expected.move[1] === to; // an under-promotion
-    if (played.fen === expected.fen || sameSquares) return playMove(expected);
+    if (playsMove(expected, played)) return playMove(expected);
     if (repertoireMoves.get(positionKey(node.fen))?.has(played.san)) {
       const san = played.san;
       status.textContent = `${san} belongs to another of your lines. Play this line’s move.`;

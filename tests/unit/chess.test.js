@@ -15,9 +15,8 @@ import {
   summarize,
 } from '../../web/js/chess.js';
 import { movesOf, nextMoves, nodeAt, pgnOf } from './helpers/tree.js';
+import { AFTER_E4, START } from './helpers/positions.js';
 
-const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-const AFTER_E4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
 // After 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5: White can castle.
 const ITALIAN = 'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
 
@@ -58,10 +57,18 @@ describe('parseRepertoire', () => {
     expect(nodeAt(tree, 'd4').comment).toBe('Or');
   });
 
-  test('does not repeat a comment that several games share', () => {
-    const tree = parseRepertoire(pgnOf('1. e4 {Popular} *', '1. e4 {Popular} e5 *'));
+  test('does not repeat a shared comment that the games wrap or space differently', () => {
+    // Exporters such as ChessBase wrap a PGN at about 80 characters, so the same comment breaks
+    // its lines in different places when the text before it differs; a command can split one too.
+    const tree = parseRepertoire(
+      pgnOf(
+        '1. e4 {Aims at the\ncentre.} e5 {Symmetry [%cal Ge7e5] again} *',
+        '1. e4 {Aims at\nthe centre.} e5 {Symmetry again} *',
+      ),
+    );
 
-    expect(nodeAt(tree, 'e4').comment).toBe('Popular');
+    expect(nodeAt(tree, 'e4').comment).toBe('Aims at the centre.');
+    expect(nodeAt(tree, 'e4 e5').comment).toBe('Symmetry again');
   });
 
   test('does not repeat a shared comment when a game adds another of its own', () => {
@@ -83,9 +90,12 @@ describe('parseRepertoire', () => {
     expect(nodeAt(tree, 'e4').comment).toBe('The main line main');
   });
 
-  test('leaves commands such as Lichess arrows and clock times out of comments', () => {
+  test('leaves commands such as arrows, evaluations and clock times out of comments', () => {
+    // Lichess writes arrows, highlights, evaluations and clocks; ChessBase also move times and
+    // evaluation profiles.
     const tree = parseRepertoire(
-      '1. e4 {[%cal Gc4f7] Aim at f7 [%clk 0:05:00]} e5 {[%clk 0:04:59]} *',
+      '1. e4 {[%cal Gc4f7][%csl Rf7] Aim at f7 [%eval 0.3,20] [%clk 0:05:00]} ' +
+        'e5 {[%emt 0:00:03][%evp 0,14,20]} *',
     );
 
     expect(nodeAt(tree, 'e4').comment).toBe('Aim at f7');
@@ -103,6 +113,17 @@ describe('parseRepertoire', () => {
     expect(nodeAt(tree, 'e4 e5 Nf3').glyphs).toEqual(['⩲']);
     expect(nodeAt(tree, 'e4 e5 Nf3 Nc6').glyphs).toEqual(['N', '⨀']);
     expect(nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4').glyphs).toEqual([]);
+  });
+
+  test("shows each glyph of Lichess's study editor as its symbol", () => {
+    const codes = [1, 2, 3, 4, 5, 6, 7, 10, 13, 14, 15, 16, 17, 18, 19, 22, 32, 36, 40, 44, 132];
+    const tree = parseRepertoire(
+      `1. e4 ${[...codes, 138, 140, 146].map(c => '$' + c).join(' ')} *`,
+    );
+
+    expect(nodeAt(tree, 'e4').glyphs.join(' ')).toBe(
+      '! ? !! ?? !? ?! □ = ∞ ⩲ ⩱ ± ∓ +− −+ ⨀ ↑↑ ↑ → =∞ ⇆ ⊕ ∆ N',
+    );
   });
 
   test("reads castling written with letters or zeros as one move, recorded as the king's", () => {
@@ -125,10 +146,17 @@ describe('parseRepertoire', () => {
   });
 
   test('reports an illegal move with its number, and stops its line before it', () => {
-    const tree = parseRepertoire('1. e4 e5 2. Ke3 Nc6 *');
+    const tree = parseRepertoire('1. e4 e5 2. Ke3 Nc6 (2... d6) *');
 
     expect(tree.illegalMoves).toEqual(['2. Ke3']);
     expect(nextMoves(nodeAt(tree, 'e4 e5'))).toEqual([]);
+  });
+
+  test('keeps the variations of an illegal move', () => {
+    const tree = parseRepertoire('1. e4 e5 2. Ke3 (2. Nf3 Nc6) (2. Bc4) *');
+
+    expect(nextMoves(nodeAt(tree, 'e4 e5'))).toEqual(['Nf3', 'Bc4']);
+    expect(nextMoves(nodeAt(tree, 'e4 e5 Nf3'))).toEqual(['Nc6']);
   });
 
   test('reports a null move', () => {
@@ -268,7 +296,7 @@ describe('findChild', () => {
   test('finds the move in the tree that a board move reaches', () => {
     const played = boardMove(START, 'e2', 'e4');
 
-    expect(findChild(tree, played, 'e2', 'e4')).toBe(nodeAt(tree, 'e4'));
+    expect(findChild(tree, played)).toBe(nodeAt(tree, 'e4'));
   });
 
   test('finds an under-promotion that the board played as a promotion to a queen', () => {
@@ -276,13 +304,13 @@ describe('findChild', () => {
     const played = boardMove(beforePromotion.fen, 'g7', 'h8');
 
     expect(played.san).toBe('gxh8=Q+');
-    expect(findChild(beforePromotion, played, 'g7', 'h8').san).toBe('gxh8=N');
+    expect(findChild(beforePromotion, played).san).toBe('gxh8=N');
   });
 
   test('finds nothing for a move that is not in the tree', () => {
     const played = boardMove(START, 'd2', 'd4');
 
-    expect(findChild(tree, played, 'd2', 'd4')).toBeUndefined();
+    expect(findChild(tree, played)).toBeUndefined();
   });
 });
 

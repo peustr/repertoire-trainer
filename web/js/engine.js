@@ -1,12 +1,13 @@
 // Stockfish 19 in a Web Worker: the lite, single-threaded WebAssembly build. The multi-threaded
 // builds need SharedArrayBuffer, which Android's WebView doesn't provide, so the engine uses one
-// core. The worker starts when a position is first analysed and runs until quit(), which frees its
-// memory.
+// core. The worker starts when a position is first analysed with the app in sight, and runs until
+// quit(), which frees its memory. While it runs, a position searched to the end isn't searched
+// again.
 import * as store from './store.js';
 
 // The settings dialog (opening.js) changes these. Depth 20 takes a phone some seconds per position;
 // `lines` is how many of the best moves are shown; `memory` is the hash table's size in MB.
-export const DEFAULT_SETTINGS = { depth: 20, lines: 3, memory: 32 };
+const DEFAULT_SETTINGS = { depth: 20, lines: 3, memory: 32 };
 export const settings = () => ({ ...DEFAULT_SETTINGS, ...store.engineSettings() });
 
 let worker = null;
@@ -15,8 +16,9 @@ let waitingFen = null; // the position to search once the engine is free
 let searchedFen = null; // the position of the current (or last) search
 let cutShort = false; // a `stop` was sent to that search, so it ends before its depth
 let found = []; // the lines the search has found, best first
-let onUpdate = null; // the callback of the analyse() call on show
-let pausedFen = null; // the position whose search stopped when the app went out of sight
+const finished = new Map(); // position → the lines of its search to the end, for these settings
+let onUpdate = null; // the callback for the position on show
+let pausedFen = null; // the position to search once the app is back in sight
 let reportQueued = false;
 
 // Stockfish answers `isready` once it has loaded. One whose WebAssembly part fails to load says
@@ -27,17 +29,28 @@ let readyTimer = null;
 // Analyses a position, calling onUpdate(lines) as the search deepens. Each line is { depth, cp or
 // mate (from White's side), pv (UCI moves) }; onUpdate(null) means Stockfish failed.
 export function analyse(fen, callback) {
+  if (finished.has(fen)) {
+    stop();
+    callback(finished.get(fen));
+    return;
+  }
   onUpdate = callback;
-  // The position being searched, or searched to the end, isn't searched again; what was found is
-  // reported at once.
-  if (worker && fen === searchedFen && !waitingFen && !cutShort) {
+  // The position being searched isn't searched again; what was found is reported at once.
+  if (searching && !cutShort && fen === searchedFen) {
     report();
+    return;
+  }
+  found = [];
+  // Out of sight, the position waits for the app to be back. (A search still running then is
+  // already being stopped: see the visibilitychange listener.)
+  if (document.hidden) {
+    pausedFen = fen;
+    waitingFen = null;
     return;
   }
   if (!worker) start();
   waitingFen = fen;
   pausedFen = null;
-  found = [];
   // A running search is stopped first; its `bestmove` then starts the waiting one.
   if (searching) stopSearch();
   else search();
@@ -58,6 +71,7 @@ export function quit() {
   worker?.terminate();
   worker = null;
   searching = false;
+  finished.clear();
   onUpdate = null;
   waitingFen = null;
   pausedFen = null;
@@ -77,7 +91,7 @@ document.addEventListener('visibilitychange', () => {
 
 function start() {
   const { lines, memory } = settings();
-  worker = new Worker('vendor/stockfish/stockfish-19-lite-single.js');
+  worker = new Worker('vendor/stockfish/stockfish.js');
   worker.onmessage = event => receive(String(event.data));
   worker.onerror = fail; // its script didn't load, or Stockfish crashed
   readyTimer = setTimeout(fail, READY_TIMEOUT_MS);
@@ -99,7 +113,6 @@ function search() {
   searchedFen = waitingFen;
   waitingFen = null;
   cutShort = false;
-  found = [];
   searching = true;
   worker.postMessage(`position fen ${searchedFen}`);
   worker.postMessage(`go depth ${settings().depth}`);
@@ -117,6 +130,7 @@ function receive(line) {
   }
   if (line.startsWith('bestmove')) {
     searching = false;
+    if (!cutShort) finished.set(searchedFen, found.filter(Boolean));
     search();
     return;
   }

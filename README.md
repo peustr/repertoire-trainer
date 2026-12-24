@@ -49,16 +49,22 @@ Workers and WebAssembly don't load from `file://`. It also:
 - passes the back button to the page, and leaves the app when the page says it's on the library;
 - keeps the page clear of the system bars, the display cutout and the keyboard;
 - saves the WebView's history when Android restarts the app, so the page comes back where it was;
+- reads a file picked across a restart, or after the page's process ended, off the main thread,
+  refusing one larger than 10 MB;
 - pauses the WebView while the app is out of sight, and destroys it when the activity ends;
-- starts a new page if Android ends the page's process (to free memory) or it crashes: on the
-  library if the app was on screen, where the page was if it was out of sight.
+- starts a new page if Android ends the page's process (to free memory) or it crashes: at once and
+  on the library if the app was on screen; once the app is back, and where the page was, if it
+  was out of sight.
 
 The page and the activity talk through two functions on `window`, set by the web app:
 
 - `appBack()`: the activity calls it on back. It returns `false` on the library, so the app
   closes.
 - `appOpenFile(base64, fileName)`: the activity calls it with a file picked while Android
-  restarted the app. It opens the Add dialog with the file.
+  restarted the app or ended the page's process, and keeps the file until it returns `true`, or
+  until the page opens the picker again. It opens the library, if another page shows, and the Add
+  dialog with the file, in place of any dialog open; when `base64` is `null`, the dialog says the
+  file couldn't be read.
 
 ### The web app
 
@@ -66,9 +72,10 @@ The web app is plain HTML, CSS and ES modules, with no build step. `index.html` 
 names (`chessground`, `chessops/…`) to `web/vendor/` with an import map.
 
 `app.js` shows a page for the address: `#/` is the library, `#/opening/<id>` an opening and
-`#/drill/<id>` its drill. Each page renders into `#app` and returns a function that frees what it
-holds (the board's listeners, Stockfish, timers); the router calls it before the next page. A page
-keeps its progress (the position, a drill's line) in its history entry with `savePageState()`.
+`#/drill/<id>` its drill (`pageAddress()` and `addressedPage()` in `ui.js` write and read them).
+Each page renders into `#app` and returns a function that frees what it holds (the board's
+listeners, Stockfish, timers); the router calls it before the next page. A page keeps its progress
+(the position, a drill's line) in its history entry with `savePageState()`.
 
 `chess.js` reads a PGN in English notation, as Lichess, chess.com and ChessBase export it, with
 chessops, and merges all its games into one move tree; the comment above `newNode()` describes a
@@ -92,9 +99,11 @@ Stockfish 19 runs in a Web Worker, as the lite single-threaded WebAssembly build
 multi-threaded builds need `SharedArrayBuffer`, which Android's WebView doesn't provide, so the
 engine uses one core whatever the phone has.
 
-The worker starts when Stockfish is switched on. It is ended, freeing its memory, when Stockfish is
-switched off, when the opening page is left and when its settings change. A search stops while the
-app is out of sight. The settings dialog (the sliders icon next to the switch) sets:
+The worker starts with the first position Stockfish analyses while the app is in sight. It is
+ended, freeing its memory, when Stockfish is switched off, when the opening page is left and when
+its settings are saved with a change. While it runs, a position searched to the end isn't searched
+again: going back to it shows its lines at once. A search stops while the app is out of sight, and
+goes on when it's back. The settings dialog (the sliders icon next to the switch) sets:
 
 | Setting | Default | Choices         | What it does                                              |
 | ------- | ------- | --------------- | --------------------------------------------------------- |
@@ -119,8 +128,8 @@ system file picker, the back button and restarts.
 
 Prettier formats the web code (and the Markdown, JSON and YAML), and ESLint checks the JavaScript.
 ktlint, through Gradle's Spotless plugin, formats the Kotlin code, and Android Lint checks the app.
-`.editorconfig` sets the indentation and the 100-character lines for all of them. CI fails if any of
-them finds something.
+`.editorconfig` sets the indentation and the 100-character lines for Prettier and ktlint. CI fails
+if any of them finds something.
 
 ```sh
 npm run format    # formats the web code
@@ -134,11 +143,12 @@ cd android
 
 ### Testing
 
-There are two kinds of test, and CI runs both on every push. Both run in headless Chromium, the
-browser engine of Android's WebView.
+There are three kinds of test, and CI runs all of them on every push to `main`. The first two run
+in headless Chromium, the browser engine of Android's WebView.
 
 - **Unit tests** (`tests/unit/`, with Vitest's browser mode) test each module of `web/js` through
   what the user sees and does: the page's text, the board's pieces and arrows, taps and typing.
+  The tests of `chess.js`, `store.js` and `engine.js`, which show nothing, call their functions.
   A fake worker answers in place of Stockfish, and fake timers stand in for the app's pauses. They
   must cover every statement, branch and function of `web/js`: the run fails below 100%.
 - **Integration tests** (`tests/integration/`, with Playwright) run each workflow of the app once,
@@ -147,6 +157,9 @@ browser engine of Android's WebView.
   deleting, browsing an opening, exploring moves that aren't in its PGN, analysing with Stockfish,
   changing Stockfish's settings and training. A test also fails when the page logs an error. A new
   workflow gets a new integration test.
+- **Activity tests** (`android/app/src/androidTest/`, with AndroidX Test) run on an Android
+  emulator and check what `MainActivity.kt` itself does: the back button, a restart, and a new page
+  when the page's process ends, on screen or out of sight.
 
 The tests load the libraries from `web/vendor/`, so run `npm run vendor` first.
 
@@ -156,7 +169,13 @@ npm test                   # the unit tests, then the integration tests
 npm run test:unit          # coverage/index.html then shows what the tests reach, line by line
 npm run test:integration
 npx vitest run tests/unit/drill.test.js -t "Show move"   # one file's tests whose name matches
+
+cd android
+./gradlew connectedCheck   # the activity tests, on a running emulator or a connected phone
 ```
+
+The activity tests install a debug build, which can't install over a release build signed with the
+release key: uninstall that from the emulator first. They clear the app's openings.
 
 While a user action runs in a unit test (a click, a tap, filling a field), Vitest moves fake timers
 on by 50 ms every 50 ms. A test that checks how long a pause lasts must therefore start the pause
@@ -191,10 +210,10 @@ Install it from the release page on the phone; each new APK installs over the la
 the openings.
 
 That works only while every APK is signed with the same key. The keystore and its passwords are in
-four Actions secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) and must
-never be committed. Keep a backup of the keystore file and its passwords: without them, an update
-can't install over the app, and installing a newly signed one means uninstalling it, which deletes
-the openings.
+three Actions secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD`) and must never be
+committed; the key's alias, `repertoire-trainer`, is in `apk.yml`. Keep a backup of the keystore
+file and its passwords: without them, an update can't install over the app, and installing a newly
+signed one means uninstalling it, which deletes the openings from the phone.
 
 ## Updating a library
 
@@ -202,5 +221,5 @@ The libraries are pinned to exact versions in `package.json`.
 
 1. Change the version in `package.json` and run `npm install`.
 2. Run `npm run vendor`. If the library moved or renamed its files (Stockfish's file names include
-   its version), change the paths in `scripts/vendor.js`, and in `js/engine.js` for Stockfish.
+   its version), change the paths in `scripts/vendor.js`.
 3. Check the app in the browser, then on Android.

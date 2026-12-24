@@ -13,8 +13,8 @@ import {
 } from '../../web/js/ui.js';
 import { arrows, placement, placementOf, playMove, squaresMarked } from './helpers/board.js';
 import { nextFrame } from './helpers/frame.js';
+import { START } from './helpers/positions.js';
 
-const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 // 1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#
 const SCHOLARS_MATE = 'r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4';
 
@@ -58,8 +58,8 @@ describe('moving between pages', () => {
     const showPage = () => shown.push(location.hash);
     addEventListener('hashchange', showPage);
 
-    openPage('opening/a1');
-    openPage('drill/a1');
+    openPage('opening', 'a1');
+    openPage('drill', 'a1');
     goBack();
     await expect.poll(() => location.hash).toBe('#/opening/a1');
     goBack();
@@ -69,13 +69,19 @@ describe('moving between pages', () => {
     expect(shown).toEqual(['#/opening/a1', '#/drill/a1', '#/opening/a1', '#/']);
   });
 
-  test('goBack from a page reached by its address goes to its parent, adding no history', () => {
+  test('goBack from a page reached by its address goes to its parent, adding none', async () => {
     history.replaceState(null, '', '#/drill/a1');
     const entries = history.length;
+    // Each address change is announced later, which the test waits for, so that a later test
+    // doesn't see it.
+    const changed = () =>
+      new Promise(resolve => addEventListener('hashchange', resolve, { once: true }));
 
     goBack();
+    await changed();
     expect(location.hash).toBe('#/opening/a1');
     goBack();
+    await changed();
     expect(location.hash).toBe('#/');
 
     expect(history.length).toBe(entries);
@@ -87,7 +93,7 @@ describe('moving between pages', () => {
     savePageState({ at: [0, 1] });
     savePageState({ engine: true });
 
-    openPage('drill/a1');
+    openPage('drill', 'a1');
     savePageState({ line: 3 });
     expect(pageState()).toEqual({ openedInApp: true, line: 3 });
     goBack();
