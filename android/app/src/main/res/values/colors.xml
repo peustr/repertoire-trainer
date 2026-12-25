@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Colours of the palette in web/style.css (:root): ink for the icon's background, and paper for
+     the window's, which shows until the page has drawn. -->
 <resources>
     <color name="icon_background">#FFFCF2</color>
     <color name="paper">#252422</color>

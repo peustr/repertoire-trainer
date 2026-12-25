@@ -3,9 +3,9 @@
 import { parseRepertoire } from './chess.js';
 import { renderDrill } from './drill.js';
 import { renderLibrary } from './library.js';
-import { renderOpening } from './opening.js';
+import { remembered, renderOpening } from './opening.js';
 import * as store from './store.js';
-import { addressedPage, goBack, pageAddress } from './ui.js';
+import { addressedPage, goBack, pageAddress, savePageState } from './ui.js';
 
 const pages = { opening: renderOpening, drill: renderDrill };
 const app = document.getElementById('app');
@@ -22,16 +22,18 @@ function route() {
   cleanup?.();
   cleanup = null;
   app.replaceChildren();
+  savePageState({ remembered }); // see opening.js
+  // Any address other than the library's, or a page of an opening in the library, as pageAddress()
+  // writes them, is replaced with the library's. (Object.hasOwn leaves out names such as
+  // "constructor", which every object has.)
   const { page, id } = addressedPage();
-  if (!page) {
-    show('library', renderLibrary);
+  const opening = page && Object.hasOwn(pages, page) && store.opening(id);
+  if (location.hash !== pageAddress(page, id) || (page && !opening)) {
+    location.replace(pageAddress());
     return;
   }
-  // Any other address is replaced with the library's. (Object.hasOwn leaves out names such as
-  // "constructor", which every object has.)
-  const opening = Object.hasOwn(pages, page) && store.opening(id);
-  if (!opening) {
-    location.replace(pageAddress());
+  if (!page) {
+    show('library', renderLibrary);
     return;
   }
   if (loaded.id !== id) loaded = { id, tree: parseRepertoire(store.pgn(id)) };
@@ -49,7 +51,7 @@ function show(page, render, ...args) {
 window.appBack = () => {
   const dialog = document.querySelector('dialog[open]');
   if (dialog) dialog.close();
-  else if (app.className !== 'library') goBack();
+  else if (!app.classList.contains('library')) goBack();
   else return false;
   return true;
 };

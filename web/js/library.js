@@ -15,8 +15,8 @@ import {
 
 const COLOUR_NAMES = { white: 'White', black: 'Black' };
 
-// The Add dialog reads its PGN (typed, pasted or from a file) after this pause, as a long PGN
-// takes a moment to read.
+// The Add dialog notes what its PGN leaves out once the text has stopped changing for this long,
+// so that a long PGN, which takes a moment to read, isn't read again at each key typed.
 const READ_DELAY_MS = 300;
 
 // The largest file the Add dialog takes. Storage holds about 5 million characters in all (README),
@@ -229,7 +229,8 @@ function showAddDialog(done) {
   const load = async file => {
     const thisLoad = ++lastLoad;
     const { text, error } = await readPgnFile(file);
-    if (thisLoad !== lastLoad) return; // another file was chosen, or PGN written, meanwhile
+    // Another file was chosen, PGN written or the dialog closed meanwhile.
+    if (thisLoad !== lastLoad) return;
     if (error) {
       showError(error);
       return;
@@ -285,7 +286,10 @@ function showAddDialog(done) {
       h('button.primary', {}, 'Add'),
     ),
   );
-  dialog.addEventListener('close', () => showWarning.cancel());
+  dialog.addEventListener('close', () => {
+    lastLoad++; // a file still being read is dropped
+    showWarning.cancel();
+  });
 
   const form = dialog.querySelector('form');
   form.addEventListener('submit', event => {

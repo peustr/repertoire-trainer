@@ -51,6 +51,8 @@ Workers and WebAssembly don't load from `file://`. It also:
 - passes the back button to the page, and leaves the app when the page says it's on the library;
 - keeps the page clear of the system bars, the display cutout and the keyboard;
 - saves the WebView's history when Android restarts the app, so the page comes back where it was;
+  but not a history of more than 100 KB, as a long PGN in the Add dialog makes, which Android
+  would end the app for: the page then starts again on the library;
 - reads a file picked across a restart, or after the page's process ended, off the main thread,
   and hands the page at most 5 MB and one byte of it, so that the page refuses a larger file as it
   does any other (`library.js`);
@@ -58,6 +60,11 @@ Workers and WebAssembly don't load from `file://`. It also:
 - starts a new page if Android ends the page's process (to free memory) or it crashes: at once and
   on the library if the app was on screen; once the app is back, and where the page was, if it
   was out of sight.
+
+The app installs on Android 8 and later (`minSdk` 26), but the page needs a WebView of version 114
+or later; on phones with Google Play, the WebView updates through it, apart from Android. By MDN's
+compatibility data, the newest features the page uses came in these versions: the `scrollend`
+event in 114, `color-mix()` in 111, the `lh` unit in 109 and `dvh` in 108.
 
 The page and the activity talk through two functions on `window`, set by the web app:
 
@@ -78,8 +85,10 @@ names (`chessground`, `chessops/…`) to `web/vendor/` with an import map.
 `#/drill/<id>` its drill (`pageAddress()` and `addressedPage()` in `ui.js` write and read them).
 Any other address is replaced with the library's. Each page renders into `#app` and returns a
 function that frees what it holds (the board's listeners, Stockfish, timers); the router calls it
-before the next page. A page keeps its progress (the position, a drill's line) in its history
-entry with `savePageState()`.
+before the next page. A page keeps its progress (a drill's line, the board's flip) in its history
+entry with `savePageState()`, and the router copies into every page's entry what the opening page
+remembers between visits (Stockfish on or off, the move each opening was left at), so that both
+come back after Android restarts the app.
 
 `chess.js` reads a PGN in English notation, as Lichess, chess.com and ChessBase export it, with
 chessops, and merges all its games into one move tree; the comment above `newNode()` describes a
@@ -118,15 +127,15 @@ again: going back to it shows its lines at once. A search stops while the app is
 its position is searched again when the app is back. The settings dialog (the sliders icon next to
 the switch) sets:
 
-| Setting | Default | Choices         | What it does                                              |
-| ------- | ------- | --------------- | --------------------------------------------------------- |
-| Depth   | 20      | 12 to 30        | how deep each position is searched; deeper takes longer   |
-| Lines   | 3       | 1 to 5          | how many of the best moves are shown                      |
-| Memory  | 32 MB   | 16 MB to 256 MB | Stockfish's hash table; more helps deep searches a little |
+| Setting | Default | Choices                   | What it does                                     |
+| ------- | ------- | ------------------------- | ------------------------------------------------ |
+| Depth   | 20      | 12 to 30, in steps of 2   | the depth of each search; deeper takes longer    |
+| Lines   | 3       | 1 to 5                    | how many of the best moves are shown             |
+| Memory  | 32 MB   | 16, 32, 64, 128 or 256 MB | Stockfish's hash table: more helps deep searches |
 
-Stockfish uses about 50 MB besides its table. On the emulator (Android's WebView, API 37), the
-page's process grew by about 65 MB when Stockfish started with a table of 16 MB, 81 MB with 32 MB,
-113 MB with 64 MB and 176 MB with 128 MB.
+Stockfish uses about 60 MB besides its table. On the emulator (Android's WebView, API 37), the
+page's process grew in the first 8 seconds of a search by about 73 MB with a table of 16 MB, 89 MB
+with 32 MB, 121 MB with 64 MB, 186 MB with 128 MB and 314 MB with 256 MB.
 
 ## Developing
 
@@ -167,7 +176,8 @@ in headless Chromium, the browser engine of Android's WebView.
   what the user sees and does: the page's text, the board's pieces and arrows, taps and typing.
   The tests of `chess.js`, `store.js` and `engine.js`, which show nothing, call their functions.
   A fake worker answers in place of Stockfish, and fake timers stand in for the app's pauses. They
-  must cover every statement, branch and function of `web/js`: the run fails below 100%.
+  must cover every line, statement, branch and function of `web/js`: `npm run test:unit`, which
+  measures that, fails below 100%.
 - **Integration tests** (`tests/integration/`, with Playwright) run each workflow of the app once,
   from start to end, on a phone-sized screen, against the app as `scripts/serve.js` serves it, with
   the real Stockfish: adding an opening from a PGN file, adding one from pasted PGN, renaming,
@@ -176,10 +186,11 @@ in headless Chromium, the browser engine of Android's WebView.
   workflow gets a new integration test.
 - **Activity tests** (`android/app/src/androidTest/`, with AndroidX Test) run on an Android
   emulator and check what `MainActivity.kt` itself does: the back button, a restart, changes of
-  screen size and theme, pausing the page out of sight, the system bars, a file picked across a
-  restart, and a new page when the page's process ends, on screen or out of sight. One checks the
-  opening page and the library at Android's largest font size, which scales the text in a way that
-  a desktop browser doesn't (`style.css`).
+  screen size and theme, pausing the page out of sight, a page state too large to save, the system
+  bars, the display cutout and the keyboard, a file picked across a restart, and a new page when
+  the page's process ends, on screen or out of sight. One checks the opening page and the library
+  at Android's largest font size, which scales the text in a way that a desktop browser doesn't
+  (`style.css`), on a phone's screen size, which it sets.
 
 The tests load the libraries from `web/vendor/`, so run `npm run vendor` first.
 
@@ -191,12 +202,13 @@ npm run test:integration
 npx vitest run tests/unit/drill.test.js -t "Show move"   # one file's tests whose name matches
 
 cd android
-./gradlew connectedCheck   # the activity tests, on a running emulator or a connected phone
+./gradlew connectedCheck   # the activity tests, on a running emulator
 ```
 
 The activity tests install a debug build, which can't install over a release build signed with the
 release key: uninstall that from the emulator first. They clear the app's openings, and change the
-font size, screen size and dark mode for a moment, putting them back afterwards.
+font size, screen size and dark mode, and show a display cutout (as Developer options can), for a
+moment, putting them back afterwards.
 
 While a user action runs in a unit test (a click, a tap, filling a field), Vitest moves fake timers
 on by 50 ms every 50 ms. A test that checks how long a pause lasts must therefore start the pause

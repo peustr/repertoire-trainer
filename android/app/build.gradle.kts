@@ -54,6 +54,10 @@ android {
 dependencies {
     implementation("androidx.activity:activity:1.13.1")
     implementation("androidx.webkit:webkit:1.18.0")
+    // Used by the activity too (BundleCompat, ViewCompat, WindowInsetsCompat; Lifecycle), at the
+    // versions androidx.activity brings.
+    implementation("androidx.core:core:1.18.0")
+    implementation("androidx.lifecycle:lifecycle-common:2.6.2")
 
     // The activity's tests (src/androidTest), run on an emulator by `./gradlew connectedCheck`.
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

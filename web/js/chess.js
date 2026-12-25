@@ -17,6 +17,9 @@ import { kingCastlesTo, makeSquare, parseSquare, parseUci } from 'chessops/util.
 //             allows and shows them
 //   children  the moves played next, the main line first
 //   parent    the node before
+//   order     how many nodes the PGN added before it: the nodes of each game come after those of
+//             the games before, and in a game they come in the order of its lines as written
+//             (see addMoves)
 // A leaf also has an `introduction`, which the drill shows at the start of its line: the comments
 // before the first move of each game whose moves end on the way to the leaf, joined in the order
 // the games end along the line (the shortest first). A game's moves end where it has no
@@ -25,7 +28,8 @@ import { kingCastlesTo, makeSquare, parseSquare, parseUci } from 'chessops/util.
 // before the first move of each game. It also records what the tree leaves out: `illegalMoves`
 // lists the moves it can't play (illegal ones, and null moves), each once for the position it's
 // played in, and `skippedGames` counts the games that start from another position.
-// The opening page adds the moves of a scratch line as nodes marked `scratch`.
+// The opening page makes nodes for the moves of a scratch line, marked `scratch`, which no node's
+// children hold.
 export const newNode = (parent, played) => ({
   ...played,
   ply: parent.ply + 1,
@@ -122,11 +126,12 @@ export function parseRepertoire(text) {
     parent: null,
     skippedGames: 0,
   };
-  // What the games read so far add up to: the moves that can't be played, by position and move;
-  // each node's comments and the glyphs it keeps, as numbers (see glyphKind); and the
-  // introductions of the games whose moves end at a node. Comments and introductions are sets
-  // (see collect).
+  // What the games read so far add up to: how many nodes they added; the moves that can't be
+  // played, by position and move; each node's comments and the glyphs it keeps, as numbers (see
+  // glyphKind); and the introductions of the games whose moves end at a node. Comments and
+  // introductions are sets (see collect).
   const merge = {
+    nodeCount: 0,
     illegalMoves: new Map(),
     comments: new Map(),
     nags: new Map(),
@@ -149,43 +154,60 @@ export function parseRepertoire(text) {
   return root;
 }
 
-// Adds the moves after a chessops PGN node to a tree node, merging moves that are already there.
-// `pos` is the tree node's position, which stays as it is; `introduction` is the comments before
-// the game's first move.
+// Adds the moves after a chessops PGN node to a tree node, merging moves that are already there,
+// in the order of the game's lines as written: the main moves on from the node first, then each
+// variation that leaves them, where it starts. `pos` is the tree node's position, which stays as
+// it is; `introduction` is the comments before the game's first move.
 function addMoves(node, pos, pgnNode, introduction, merge) {
-  let movesEnd = !pgnNode.children.length;
-  for (const child of pgnNode.children) {
-    const move = parseSan(pos, child.data.san);
-    if (!move) {
-      const number = moveNumber(node.ply + 1);
-      const key = `${positionKey(node.fen)} ${child.data.san}`; // once in each position
-      merge.illegalMoves.set(key, `${number} ${child.data.san}`);
-      movesEnd = true; // the game's moves stop before this one
-      continue;
-    }
-    const after = pos.clone();
-    const played = play(after, move);
-    let next = node.children.find(existing => existing.fen === played.fen);
-    if (!next) node.children.push((next = newNode(node, played)));
-    const comments = [...(child.data.startingComments || []), ...(child.data.comments || [])];
-    next.comment = joinComments(collect(merge.comments, next, comments));
-    const nags = merge.nags.get(next) || [];
-    for (const nag of child.data.nags || []) {
-      // One glyph of each kind: the first game's rating stands.
-      if (GLYPHS[nag] && !nags.some(kept => glyphKind(kept) === glyphKind(nag))) nags.push(nag);
-    }
-    merge.nags.set(next, nags);
-    next.glyphs = [...nags].sort((a, b) => glyphOrder(a) - glyphOrder(b)).map(nag => GLYPHS[nag]);
-    addMoves(next, after, child, introduction, merge);
+  const variations = []; // [tree node, position, PGN node], added after the main moves
+  let next = [node, pos];
+  while (next) {
+    [node, pos] = next;
+    const [main, ...others] = pgnNode.children;
+    // Each variation as a PGN node with only its first move, since this loop adds its siblings.
+    variations.push(...others.map(move => [node, pos, { children: [move] }]));
+    next = main && addMove(node, pos, main, merge);
+    pgnNode = main;
   }
   // The game's introduction goes to the node where its moves end; introduceLines then gives it to
   // each leaf below.
-  if (movesEnd) collect(merge.introductions, node, introduction);
+  collect(merge.introductions, node, introduction);
+  for (const variation of variations) addMoves(...variation, introduction, merge);
+}
+
+// Plays a chessops PGN node's move from a tree node at `pos`, merging it with the same move there,
+// and returns the move's tree node and position; or, for a move that can't be played, records it
+// in merge.illegalMoves and returns nothing.
+function addMove(node, pos, pgnNode, merge) {
+  const { san } = pgnNode.data;
+  const move = parseSan(pos, san);
+  if (!move) {
+    const key = `${positionKey(node.fen)} ${san}`; // once in each position
+    merge.illegalMoves.set(key, `${moveNumber(node.ply + 1)} ${san}`);
+    return null;
+  }
+  const after = pos.clone();
+  const played = play(after, move);
+  let next = node.children.find(existing => existing.fen === played.fen);
+  if (!next) {
+    next = { ...newNode(node, played), order: merge.nodeCount++ };
+    node.children.push(next);
+  }
+  const comments = [...(pgnNode.data.startingComments || []), ...(pgnNode.data.comments || [])];
+  next.comment = joinComments(collect(merge.comments, next, comments));
+  const nags = merge.nags.get(next) || [];
+  for (const nag of pgnNode.data.nags || []) {
+    // One glyph of each kind: the first game's rating stands.
+    if (GLYPHS[nag] && !nags.some(kept => glyphKind(kept) === glyphKind(nag))) nags.push(nag);
+  }
+  merge.nags.set(next, nags);
+  next.glyphs = [...nags].sort((a, b) => glyphOrder(a) - glyphOrder(b)).map(nag => GLYPHS[nag]);
+  return [next, after];
 }
 
 // What a glyph says something about: the move, the position, or (an observation) itself, so that
 // a move has one glyph of each kind. They're shown in that order, observations as written.
-const glyphKind = nag => (nag <= 7 || nag === 22 ? 'move' : nag <= 19 ? 'position' : nag);
+const glyphKind = nag => (nag <= 7 || nag === 22 ? 'move' : nag <= 19 ? 'position' : `${nag}`);
 const glyphOrder = nag => ({ move: 0, position: 1 })[glyphKind(nag)] ?? 2;
 
 // Gives each leaf at or below `node` its introduction (see newNode). `above` holds those of the
@@ -220,7 +242,9 @@ function collect(sets, node, comments) {
 // Comments of different games, or several of one game, each on a line of its own.
 const joinComments = comments => [...comments].join('\n');
 
-// Every path from the start to a leaf, in PGN order (main line first, then each variation).
+// Every path from the start to a leaf, in the order of the PGN: each where the game that adds its
+// last move comes, and in a game as written, the main line first, then each variation where it
+// starts (see `order` at newNode).
 export function lines(root) {
   const found = [];
   const walk = (node, path) => {
@@ -228,7 +252,7 @@ export function lines(root) {
     for (const child of node.children) walk(child, [...path, child]);
   };
   walk(root, []);
-  return found;
+  return found.sort((a, b) => a.at(-1).order - b.at(-1).order);
 }
 
 // What the library shows of an opening: how many lines it has and what its PGN left out.

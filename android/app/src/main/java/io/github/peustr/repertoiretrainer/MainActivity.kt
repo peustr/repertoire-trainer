@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Parcel
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.view.ViewGroup
@@ -38,16 +39,21 @@ class MainActivity : ComponentActivity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
     // A file picked while Android restarted the app or the page, waiting for the new page to take
-    // it; sendingFile while it is read and handed over.
+    // it (sendFileToReloadedPage).
     private var fileForReloadedPage: Uri? = null
+
+    // Set while that file is read and handed over, so that it is sent once at a time.
     private var sendingFile = false
+
+    // Set once the page has loaded and can take the file; cleared when the page's process ends.
     private var pageLoaded = false
 
     // Set when the page's process has ended: the WebView can't be used any more.
     private var pageProcessGone = false
 
     // The page's state as last saved, which a restarted activity gives back to the page; null once
-    // the page's process has ended with the app on screen, so that it starts afresh.
+    // the page's process has ended with the app on screen, or when the state is too large to save,
+    // so that the page starts afresh.
     private var pageState: Bundle? = null
 
     // The PGN picker accepts any file type, because Android often doesn't recognise .pgn. If
@@ -142,7 +148,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (!pageProcessGone) pageState = Bundle().also { web.saveState(it) }
+        if (!pageProcessGone) {
+            val state = Bundle().also { web.saveState(it) }
+            pageState = state.takeIf { it.parcelSize() <= MAX_PAGE_STATE_BYTES }
+        }
         outState.putBundle(PAGE_STATE, pageState)
         outState.putParcelable(PICKED_FILE, fileForReloadedPage)
     }
@@ -265,6 +274,22 @@ class MainActivity : ComponentActivity() {
         private const val PAGE_STATE = "page"
         private const val PICKED_FILE = "file"
         private const val MAX_FILE_BYTES = 5 * 1024 * 1024 // the most the page takes (library.js)
+
+        // Android ends an app whose saved state is too large to send to the system, as one of
+        // 800 KB was on the emulator. The page's state is a few KB, but the library's history entry
+        // also keeps a PGN typed or loaded into the Add dialog, at two bytes a character.
+        private const val MAX_PAGE_STATE_BYTES = 100 * 1024
+
+        // The size of a Bundle as Android sends it.
+        private fun Bundle.parcelSize(): Int {
+            val parcel = Parcel.obtain()
+            try {
+                parcel.writeBundle(this)
+                return parcel.dataSize()
+            } finally {
+                parcel.recycle()
+            }
+        }
 
         // The page's address, on WebViewAssetLoader's own domain. The page's saved data
         // (localStorage) belongs to its origin, so a change of domain would leave every user's

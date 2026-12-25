@@ -11,7 +11,15 @@ import {
   pageState,
   savePageState,
 } from '../../web/js/ui.js';
-import { arrows, placement, placementOf, playMove, squaresMarked } from './helpers/board.js';
+import {
+  arrows,
+  placement,
+  placementOf,
+  playMove,
+  squaresMarked,
+  tapSquare,
+} from './helpers/board.js';
+import { contrast, over, rgbOf } from './helpers/colours.js';
 import { nextFrame } from './helpers/frame.js';
 import { doubleText, setWindowSize } from './helpers/pages.js';
 import { START } from './helpers/positions.js';
@@ -109,8 +117,8 @@ describe('moving between pages', () => {
   test('each page keeps its own saved state in its history entry', async () => {
     history.replaceState(null, '', '#/opening/a1');
     expect(pageState()).toEqual({});
-    savePageState({ at: [0, 1] });
-    savePageState({ engine: true });
+    savePageState({ flipped: true });
+    savePageState({ remembered: { engine: true, at: {} } });
 
     openPage('drill', 'a1');
     savePageState({ line: 3 });
@@ -118,7 +126,7 @@ describe('moving between pages', () => {
     goBack();
 
     await expect.poll(() => location.hash).toBe('#/opening/a1');
-    expect(pageState()).toEqual({ at: [0, 1], engine: true });
+    expect(pageState()).toEqual({ flipped: true, remembered: { engine: true, at: {} } });
   });
 });
 
@@ -179,6 +187,28 @@ describe('the board', () => {
     await expect.poll(() => placement(el)).toBe(placementOf(SCHOLARS_MATE));
     expect(squaresMarked(el, 'last-move')).toEqual(['f7', 'h5']);
     expect(squaresMarked(el, 'check')).toEqual(['e8']);
+  });
+
+  test('draws squares and marks that show: pieces, the last move in flame, the dots', async () => {
+    const { el, board } = boardOnPage();
+    board.show({ fen: SCHOLARS_MATE, move: ['h5', 'f7'] });
+    board.show({ fen: START }, { movable: true });
+    await tapSquare(el, 'e2'); // dots on e3, a dark square, and e4, a light one
+    const flame = h('span', { style: 'color: var(--flame)' });
+    document.body.append(flame);
+    const colourOf = selector => getComputedStyle(el.querySelector(selector));
+
+    const squares = colourOf('cg-board').backgroundImage.match(/(rgb|color)\([^)]*\)/g);
+    const [dark, light] = new Set(squares); // the dark square's colour comes first
+    // Black pieces stand out on dark squares (WCAG's 3:1 for graphics).
+    expect(contrast(dark, 'rgb(0, 0, 0)')).toBeGreaterThanOrEqual(3);
+    expect(contrast(dark, light)).toBeGreaterThanOrEqual(1.5);
+    const dot = colourOf('square.move-dest').backgroundImage.match(/(rgb|color)\([^)]*\)/)[0];
+    expect(contrast(over(dot, dark), dark)).toBeGreaterThanOrEqual(2);
+    expect(contrast(over(dot, light), light)).toBeGreaterThanOrEqual(2.5);
+    board.show({ fen: SCHOLARS_MATE, move: ['h5', 'f7'] });
+    const lastMove = rgbOf(colourOf('square.last-move').backgroundColor);
+    rgbOf(getComputedStyle(flame).color).forEach((c, i) => expect(lastMove[i]).toBeCloseTo(c, 2));
   });
 
   test('lets the side to move play, and only when the position is shown movable', async () => {

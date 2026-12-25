@@ -1,5 +1,6 @@
-// Unit tests (tests/unit): Vitest runs them in headless Chromium, the engine of Android's WebView,
-// and fails if they leave any statement, branch or function of web/js uncovered.
+// Unit tests (tests/unit): Vitest runs them in headless Chromium, the engine of Android's WebView.
+// With --coverage (npm run test:unit), the run fails if they leave any line, statement, branch or
+// function of web/js uncovered.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { playwright } from '@vitest/browser-playwright';

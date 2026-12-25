@@ -16,9 +16,9 @@ await import('../../web/js/app.js');
 const ITALIAN_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bc4 (3. Bb5) *';
 const SUMMARY = { lineCount: 2, illegalMoveCount: 0, skippedGameCount: 0 };
 
-// Shows the page at an address, as when the WebView loads it, with the page's saved state if given.
-function go(hash, state = null) {
-  history.replaceState(state, '', hash);
+// Shows the page at an address, as when the WebView loads it.
+function go(hash) {
+  history.replaceState(null, '', hash);
   dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
@@ -28,6 +28,12 @@ function addItalian() {
 }
 
 const heading = () => app.querySelector('h1').textContent;
+// Switches Stockfish on, unless opening.js remembers it on from another test.
+async function switchStockfishOn() {
+  const stockfishSwitch = page.getByRole('checkbox', { name: 'Stockfish' });
+  if (!stockfishSwitch.element().checked) await stockfishSwitch.click();
+  await expect.element(stockfishSwitch).toBeChecked();
+}
 const shownPage = () => app.classList[0]; // app.js names the page in #app's first class
 
 // Stockfish stays on from one opening to the next while the app runs, as it may from test to test.
@@ -60,13 +66,15 @@ test("replaces an address that names no page and opening with the library's", as
   const id = addItalian();
   history.pushState(null, '', '#/'); // so that the history has no entries after this one
   const entries = history.length;
-  // A deleted opening, no such page, a name that every JavaScript object has, and a page's name
-  // in other letters.
+  // A deleted opening, no such page, a name that every JavaScript object has, a page's name in
+  // other letters, no page name, and an opening's address with more after it.
   for (const address of [
     '#/opening/deleted',
     '#/settings',
     `#/constructor/${id}`,
     `#/OPENING/${id}`,
+    '#x',
+    `#/opening/${id}/extra`,
   ]) {
     go(address);
     // The address is replaced at once and the change announced later, which the test waits for,
@@ -111,7 +119,7 @@ test('removes the listeners a page added, and ends Stockfish, when the page is l
 
   go(`#/opening/${id}`);
   expect(listenersOn()).not.toEqual([]); // the board's, which follow drags and resizes
-  await page.getByRole('checkbox', { name: 'Stockfish' }).click();
+  await switchStockfishOn();
   go(`#/drill/${id}`);
   go('#/');
 
@@ -144,11 +152,7 @@ test('the back button closes a dialog, goes back a page, and leaves the app last
   go('#/'); // the library, listing it
   await page.getByText('Italian').click();
   expect(shownPage()).toBe('opening');
-  // Back works the same with Stockfish on. It is switched on here, unless opening.js remembers it
-  // on from another test.
-  const stockfishSwitch = page.getByRole('checkbox', { name: 'Stockfish' });
-  if (!stockfishSwitch.element().checked) await stockfishSwitch.click();
-  await expect.element(stockfishSwitch).toBeChecked();
+  await switchStockfishOn(); // Back works the same with it on
 
   await button('Stockfish settings').click();
   expect(window.appBack()).toBe(true);
@@ -176,7 +180,8 @@ test("the header's Back goes to a page's parent, even on a page opened by addres
 
 test('gives each button a 48px touch target, and the board the width of a phone', async () => {
   const id = addItalian();
-  go(`#/opening/${id}`, { engine: false });
+  go(`#/opening/${id}`);
+  await switchStockfishOn(); // its eval bar leaves the board the least room
 
   for (const el of app.querySelectorAll('button')) {
     const { width, height } = el.getBoundingClientRect();

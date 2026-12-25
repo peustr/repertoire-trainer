@@ -132,50 +132,18 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # The emulator's disk and a snapshot of it booted, so that a run finding them cached neither
-      # creates nor boots the emulator again (the emulator runner's README). Its system image is
-      # still downloaded on each run. The cache is made anew each month: the runner installs the
-      # newest emulator and system image, which may not load an older snapshot, and the emulator
-      # would then boot from the start on every run until the cache changed.
-      - name: Name the emulator's cache
-        id: emulator-cache-key
-        run: echo "key=emulator-37.0-google_apis-x86_64-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache the emulator
-        id: emulator-cache
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: ${{ steps.emulator-cache-key.outputs.key }}
-
-      # Pinned to the commit of v2.38.0, as it runs code on the runner. API 37.0 is the version the
-      # app targets (android/app/build.gradle.kts).
-      - name: Create the emulator and a snapshot of it booted
-        if: steps.emulator-cache.outputs.cache-hit != 'true'
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: '37.0'
-          arch: x86_64
-          target: google_apis
-          force-avd-creation: false
-          # -no-metrics, here and below, turns off the usage data the emulator sends Google, which
-          # it otherwise warns about and says a later version will stop and ask about.
-          emulator-options: >-
-            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-            -no-metrics
-          disable-animations: false
-          script: echo "Created the emulator and its snapshot."
-
-      # The tests start from the snapshot, and what they change isn't saved into it.
+      # Creates the emulator, boots it from the start, and runs the tests. Pinned to a commit (that
+      # of v2.38.0) rather than a tag, which its owner, a third party, could move to other code.
+      # API 37.0 is the version the app targets (android/app/build.gradle.kts). -no-metrics turns
+      # off the usage data the emulator sends Google, which it otherwise warns about and says a
+      # later version will stop and ask about. With -no-snapshot-save the emulator saves no snapshot
+      # as it closes, which no run would use.
       - name: Run the activity's tests on an emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: '37.0'
           arch: x86_64
           target: google_apis
-          force-avd-creation: false
           emulator-options: >-
             -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -camera-back none -no-metrics

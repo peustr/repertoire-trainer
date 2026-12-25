@@ -46,5 +46,5 @@ export function deleteOpening(id) {
   localStorage.removeItem(pgnKey(id));
 }
 
-export const engineSettings = () => read('engine') ?? {};
+export const engineSettings = () => read('engine'); // null until saved
 export const saveEngineSettings = settings => write('engine', settings);

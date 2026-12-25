@@ -32,7 +32,11 @@ const comment = page => page.locator('.comment');
 const activeMove = page => page.locator('.active');
 const stockfishSwitch = page => page.locator('label.switch');
 const engineLines = page => page.locator('.engine-lines .line');
+// Restarts the app as Android may while it is out of sight, which a reload stands in for: the
+// page's history entry is kept, and everything else starts anew.
+const restartApp = page => page.reload();
 // How long the real Stockfish may take to start and reach its first lines, on a slow CI machine.
+// The tests that wait for it are marked slow, which gives them three times Playwright's 30 s.
 const SEARCH_TIME = { timeout: 30_000 };
 
 // Records Stockfish's output as the page gets it, from the next page load on, and returns a
@@ -69,9 +73,14 @@ test('browses an opening', async ({ page }) => {
   await expectBoard(page, START);
   await button(page, 'Flip board').click();
   await expect(page.locator('.board')).toHaveClass(/orientation-black/);
+  await move(page, '1...c5').click();
 
   await button(page, 'Back').click();
   await expect(page.getByRole('heading')).toHaveText('♞Openings');
+  await restartApp(page);
+  await page.getByText('Italian', { exact: true }).click();
+  await expect(activeMove(page)).toHaveText('1...c5'); // where it was left
+  await expectBoard(page, AFTER_E4_C5);
 });
 
 test('explores moves that are not in the PGN', async ({ page }) => {
@@ -95,6 +104,7 @@ test('explores moves that are not in the PGN', async ({ page }) => {
 });
 
 test('analyses the positions with Stockfish', async ({ page }) => {
+  test.slow();
   const lastSaid = await recordStockfish(page);
   const setHidden = hidden => page.evaluate(setPageHidden, hidden);
   await openItalian(page);
@@ -119,6 +129,12 @@ test('analyses the positions with Stockfish', async ({ page }) => {
   await setHidden(false);
   await expect.poll(lastSaid).not.toMatch(/^bestmove/); // searching again
 
+  // It stays on from one visit to the next, also after Android restarts the app on the library.
+  await button(page, 'Back').click();
+  await restartApp(page);
+  await page.getByText('Italian', { exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Stockfish' })).toBeChecked();
+  await expect(engineLines(page)).toHaveCount(3, SEARCH_TIME);
   await stockfishSwitch(page).click();
   await expect(engineLines(page)).toHaveCount(0);
   await expect(page.locator('.eval')).toBeHidden();
@@ -126,6 +142,7 @@ test('analyses the positions with Stockfish', async ({ page }) => {
 });
 
 test("changes Stockfish's settings", async ({ page }) => {
+  test.slow();
   const lastSaid = await recordStockfish(page);
   await openItalian(page);
   const setting = name => page.getByRole('combobox', { name });

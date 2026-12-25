@@ -27,9 +27,10 @@ import {
 } from './ui.js';
 
 // While the app runs, Stockfish stays on or off from one opening to the next, and each opening
-// reopens where it was left: the child indices from the start to the last tree node shown.
-let engineOn = false;
-const lastShown = new Map();
+// reopens where it was left: `at` keeps, by opening id, the child indices from the start to the
+// last tree node shown. The opening page saves this in its history entry as it changes, and app.js
+// in each page's as the page opens, so that it comes back after Android restarts the app.
+export const remembered = pageState().remembered || { engine: false, at: {} };
 
 const SHOWN_PV_MOVES = 10; // of each Stockfish line, counting each side's move (plies)
 
@@ -38,38 +39,34 @@ export function renderOpening(root, opening, tree) {
   // aren't in the PGN) ends it. `cursor` is the index of the node on the board.
   let line = [];
   let cursor = 0;
-  const showLineThrough = node => {
+  const followLineThrough = node => {
     const before = [];
     for (let n = node; n; n = n.parent) before.unshift(n);
     line = [...before, ...mainline(node)];
     cursor = before.length - 1;
   };
 
-  // A restarted app finds the position, Stockfish and the flip in the page's saved state.
-  const saved = pageState();
-  if (saved.engine !== undefined) engineOn = saved.engine;
   let start = tree;
-  for (const i of saved.at || lastShown.get(opening.id) || []) start = start.children[i];
-  showLineThrough(start);
+  for (const i of remembered.at[opening.id] || []) start = start.children[i];
+  followLineThrough(start);
 
   const boardEl = h('div.board');
   const board = makeBoard(boardEl, opening.colour, onMove);
-  if (saved.flipped) board.flip();
+  if (pageState().flipped) board.flip(); // the flip is kept for this visit only
   const evalFill = h('div.eval-fill');
   const evalBar = h('div.eval', {}, evalFill);
   const engineToggle = h('input', {
     type: 'checkbox',
-    checked: engineOn,
+    checked: remembered.engine,
     onchange: () => {
-      engineOn = engineToggle.checked;
-      if (!engineOn) engine.quit();
-      update();
+      remembered.engine = engineToggle.checked;
+      if (!remembered.engine) engine.quit();
+      update(); // which saves `remembered`
     },
   });
   const engineLines = h('div.engine-lines');
   const comment = h('p.comment');
   const scratchBox = h('div.scratch');
-  const info = h('div.info', {}, engineLines, comment, scratchBox);
   const moveList = h('div.moves');
   const moveListBox = h('div.scroll', {}, moveList);
 
@@ -85,7 +82,7 @@ export function renderOpening(root, opening, tree) {
     );
   const treeMoveButton = (node, withNumber) => {
     const button = moveButton(node, withNumber, () => {
-      showLineThrough(node);
+      followLineThrough(node);
       update();
     });
     moveButtons.set(node, button);
@@ -133,7 +130,7 @@ export function renderOpening(root, opening, tree) {
       h('button', { 'aria-label': 'Next move', onclick: () => moveCursor(1) }, icon('next')),
       h('button.primary', { onclick: () => openPage('drill', opening.id) }, 'Train'),
     ),
-    h('div.panel', {}, info, moveListBox),
+    h('div.panel', {}, h('div.info', {}, engineLines, comment, scratchBox), moveListBox),
   );
 
   function moveCursor(delta) {
@@ -146,8 +143,9 @@ export function renderOpening(root, opening, tree) {
     savePageState({ flipped: board.orientation() !== opening.colour });
   }
 
-  // A move on the board follows the PGN where it can: into the tree, or along the line on show.
-  // Any other move starts or extends a scratch line.
+  // A move on the board follows the PGN where it can, into the tree; after a step back in a
+  // scratch line, its next move played again keeps the line. Any other move starts a scratch line,
+  // or continues one from the board's position, dropping what came after.
   function onMove(from, to) {
     const node = line[cursor];
     const played = boardMove(node.fen, from, to);
@@ -170,6 +168,7 @@ export function renderOpening(root, opening, tree) {
     while (treeNode.scratch) treeNode = treeNode.parent;
     board.show(node, { movable: true });
     showComment(comment, node.comment);
+    makeRoomForEngine();
     analyse(node);
     showScratchLine(node);
     markTreeMove(node, treeNode);
@@ -177,9 +176,7 @@ export function renderOpening(root, opening, tree) {
   }
 
   // Lists the scratch moves of the line, if any, marking the one on the board and keeping it in
-  // view. Its box scrolls, and with a larger font size in Android's settings so does the box
-  // around it (style.css, .info), which shows Stockfish's lines and the comment from the top
-  // again once the board is back in the PGN.
+  // view in its box, which scrolls.
   function showScratchLine(node) {
     const scratchMoves = line.filter(n => n.scratch);
     scratchBox.replaceChildren();
@@ -194,10 +191,7 @@ export function renderOpening(root, opening, tree) {
       });
       scratchBox.append(h('span.caption', {}, 'Not in the PGN'), ...buttons);
     }
-    const active = scratchBox.querySelector('.active');
-    keepInView(scratchBox, active);
-    if (active) keepInView(info, active);
-    else info.scrollTop = 0;
+    keepInView(scratchBox, scratchBox.querySelector('.active'));
   }
 
   // Marks the node on the board in the move list; in a scratch line, outlines instead the move
@@ -211,21 +205,25 @@ export function renderOpening(root, opening, tree) {
     keepInView(moveListBox, moveButtons.get(treeNode));
   }
 
-  // Keeps the tree node to reopen the opening on, for this run of the app and in the saved state.
+  // Keeps the tree node to reopen the opening on, and saves it in the page's history entry with
+  // the rest of `remembered`, Stockfish's state.
   function remember(treeNode) {
     const indices = [];
     for (let n = treeNode; n.parent; n = n.parent) indices.unshift(n.parent.children.indexOf(n));
-    lastShown.set(opening.id, indices);
-    savePageState({ at: indices, engine: engineOn });
+    remembered.at[opening.id] = indices;
+    savePageState({ remembered });
+  }
+
+  // Shows the eval bar while Stockfish is on, and makes room for its lines (style.css): a row for
+  // each line from the start, so that their box doesn't grow as they arrive.
+  function makeRoomForEngine() {
+    evalBar.hidden = !remembered.engine;
+    root.classList.toggle('engine', remembered.engine);
+    root.style.setProperty('--rows', engine.settings().lines);
   }
 
   function analyse(node) {
-    evalBar.hidden = !engineOn;
-    // Room for the eval bar and the lines (style.css), which has a row for each line from the
-    // start, so that the lines' box doesn't grow as they arrive.
-    root.classList.toggle('engine', engineOn);
-    root.style.setProperty('--rows', engine.settings().lines);
-    if (!engineOn) {
+    if (!remembered.engine) {
       engineLines.replaceChildren();
       return;
     }
@@ -328,7 +326,8 @@ function score(engineLine) {
 
 // How much of the eval bar is White's: White's winning chances by Lichess's formula, which maps
 // centipawns, taken as at most 1000 either way, to a share from 0 to 100 (lichess-org/lila,
-// ui/lib/src/ceval/winningChances.ts).
+// ui/lib/src/ceval/winningChances.ts). A mate fills the bar for the side that mates, where
+// Lichess leaves a sliver.
 const WINNING_CHANCES_SLOPE = 0.00368208;
 function whiteShare(engineLine) {
   if (engineLine.mate !== undefined) return engineLine.mate > 0 ? 100 : 0;

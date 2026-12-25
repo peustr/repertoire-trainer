@@ -95,7 +95,7 @@ describe('openings', () => {
 });
 
 test('has no Stockfish settings until they are saved, then the saved ones', () => {
-  expect(store.engineSettings()).toEqual({});
+  expect(store.engineSettings()).toBeNull();
 
   store.saveEngineSettings({ depth: 16, lines: 2, memory: 64 });
 

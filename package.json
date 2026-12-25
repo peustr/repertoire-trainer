@@ -10,7 +10,7 @@
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "vitest run --coverage",
     "test:integration": "playwright test",
-    "lint": "eslint . && prettier --check .",
+    "lint": "eslint --max-warnings 0 . && prettier --check .",
     "format": "prettier --write ."
   },
   "dependencies": {

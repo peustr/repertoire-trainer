@@ -3,12 +3,16 @@ package io.github.peustr.repertoiretrainer
 import android.app.Activity
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
+import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.Size
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -30,11 +34,12 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-// What the activity itself does, on a device or an emulator: the back button, restarts, screen
-// changes, going out of sight, the system bars, a file picked across a restart, and a new page when
-// the page's process ends. Also how the page looks at Android's largest font size, which scales the
-// text in the WebView in a way that a desktop browser doesn't (style.css). The rest of the web app
-// is tested in tests/, in a browser (README).
+// What the activity itself does, on an emulator: the back button, restarts, screen
+// changes, going out of sight, a page state too large to save, the system bars, the display cutout
+// and the keyboard, a file picked across a restart, and a new page when the page's process ends.
+// Also how the page looks at Android's largest font size, which scales the text in the WebView in a
+// way that a desktop browser doesn't (style.css). The rest of the web app is tested in tests/, in a
+// browser (README).
 @RunWith(AndroidJUnit4::class)
 class MainActivityTest {
     private lateinit var scenario: ActivityScenario<MainActivity>
@@ -105,6 +110,20 @@ class MainActivityTest {
     }
 
     @Test
+    fun goingOutOfSightWithALargePgnInTheAddDialogKeepsTheApp() {
+        evaluate("document.querySelector('footer button').click()") // Add opening
+        // About 1 MB, as a large repertoire's export: more than Android takes of an app's state.
+        evaluate("document.querySelector('dialog textarea').value = '1. e4 e5 * '.repeat(100000)")
+        // The text reaches the page's state a moment later.
+        waitUntil("the page's state to hold the text") { pageStateBytes() > 1_000_000 }
+
+        scenario.moveToState(Lifecycle.State.CREATED) // out of sight: Android saves the app's state
+        scenario.moveToState(Lifecycle.State.RESUMED)
+
+        waitFor("document.querySelector('#app.library')")
+    }
+
+    @Test
     fun screenChangesKeepTheActivityAndWhatTheUserTyped() {
         evaluate("document.querySelector('footer button').click()") // Add opening
         evaluate("document.querySelector('dialog textarea').value = '1. e4 *'")
@@ -167,9 +186,50 @@ class MainActivityTest {
     }
 
     @Test
+    fun keepsTheAddDialogClearOfTheKeyboard() {
+        evaluate("document.querySelector('footer button').click()") // Add opening
+        waitFor("document.querySelector('dialog[open]')")
+
+        tap("document.querySelector('dialog textarea')") // the keyboard opens, as for typing PGN
+
+        waitUntil("the page to sit above the keyboard") {
+            val keyboard = windowInsets(WindowInsetsCompat.Type.ime())
+            keyboard.bottom > 0 && pageBox().bottom <= windowSize().height - keyboard.bottom
+        }
+    }
+
+    @Test
+    fun keepsThePageClearOfTheDisplayCutout() {
+        val before = emulatedCutout()
+        // Cutouts down the screen's left and right edges, as on a screen that curves round the
+        // phone's sides: no system bar is there, so only the cutout's own insets keep the page
+        // clear of them.
+        val waterfall = "com.android.internal.display.cutout.emulation.waterfall"
+        shell("cmd overlay enable-exclusive --category $waterfall")
+        try {
+            waitUntil("the page to sit clear of the cutouts") {
+                val cutout = windowInsets(WindowInsetsCompat.Type.displayCutout())
+                val page = pageBox()
+                cutout.left > 0 && cutout.right > 0 &&
+                    page.left >= cutout.left && page.right <= windowSize().width - cutout.right
+            }
+        } finally {
+            shell(
+                before?.let { "cmd overlay enable-exclusive --category $it" }
+                    ?: "cmd overlay disable $waterfall"
+            )
+        }
+    }
+
+    @Test
     fun atTheLargestFontSizeThePagesKeepTheirTextReadable() {
         val fontScale = shell("settings get system font_scale").trim()
+        val size = displayOverride("size")
+        val density = displayOverride("density")
         try {
+            // A phone's screen, 411×914 in the page's pixels, whatever the emulator's own.
+            shell("wm size 1080x2400")
+            shell("wm density 420")
             shell("settings put system font_scale 2.0") // restarts the activity
             waitFor("getComputedStyle(document.body).fontSize === '30px'") // the restarted page
             val comment = "The king pawn opening fights for the centre at once. ".repeat(6)
@@ -178,6 +238,9 @@ class MainActivityTest {
             evaluate("document.querySelector('.switch input').click()") // Stockfish on
             waitFor("document.querySelectorAll('.engine-lines .line').length === 3")
 
+            // The board gives up room for the panel, whose text has grown (style.css, .panel): at
+            // the default font size it takes the window's width on this screen.
+            waitFor("document.querySelector('.board').clientWidth < innerWidth * 0.8")
             // The name has the header's first row; Stockfish's switch goes to the second.
             waitFor("document.querySelector('h1').clientWidth > innerWidth / 2")
             // Each of Stockfish's lines fits its row.
@@ -200,6 +263,8 @@ class MainActivityTest {
             } else {
                 shell("settings put system font_scale $fontScale")
             }
+            shell("wm size $size")
+            shell("wm density $density")
         }
     }
 
@@ -214,7 +279,8 @@ class MainActivityTest {
     @Test
     fun aFileTooLargePickedWhileTheAppRestartsIsRefused() {
         // A 15 MB video picked by mistake: the activity reads one byte more than the page takes
-        // (library.js), so that the page refuses it, and no more.
+        // (library.js), so that the page refuses it, and no more. library.test.js checks the
+        // page's limit against the same 5 MB: the two tests keep the two limits equal.
         val maxBytes = 5 * 1024 * 1024
         pickAcrossARestart(
             "video.mp4",
@@ -287,6 +353,42 @@ class MainActivityTest {
         return override?.groupValues?.get(1) ?: "reset"
     }
 
+    // The display cutout the emulator shows in place of the device's own (an overlay such as
+    // "…cutout.emulation.waterfall"), or null if none.
+    private fun emulatedCutout(): String? =
+        Regex("\\[x] (\\S+\\.cutout\\.emulation\\.\\S+)").find(shell("cmd overlay list"))
+            ?.groupValues?.get(1)
+
+    // The WebView's box in the activity's window.
+    private fun pageBox(): Rect {
+        val at = IntArray(2)
+        var size = Pair(0, 0)
+        scenario.onActivity {
+            val web = webView()
+            web.getLocationInWindow(at)
+            size = Pair(web.width, web.height)
+        }
+        return Rect(at[0], at[1], at[0] + size.first, at[1] + size.second)
+    }
+
+    // The size of the activity's window.
+    private fun windowSize(): Size {
+        var size = Size(0, 0)
+        scenario.onActivity { size = Size(it.window.decorView.width, it.window.decorView.height) }
+        return size
+    }
+
+    // The insets of the window for a kind of inset, such as the keyboard's.
+    private fun windowInsets(types: Int): Insets {
+        var insets = Insets.NONE
+        scenario.onActivity {
+            ViewCompat.getRootWindowInsets(it.window.decorView)?.let { all ->
+                insets = all.getInsets(types)
+            }
+        }
+        return insets
+    }
+
     private fun pressBack() = scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
 
     private fun activity(): MainActivity {
@@ -342,6 +444,22 @@ class MainActivityTest {
             web = (content.getChildAt(0) as ViewGroup).getChildAt(0) as WebView
         }
         return web!!
+    }
+
+    // The size of the page's state, as the activity would save it now (MainActivity).
+    private fun pageStateBytes(): Int {
+        val web = webView()
+        var bytes = 0
+        scenario.onActivity {
+            val parcel = Parcel.obtain()
+            try {
+                parcel.writeBundle(Bundle().also { web.saveState(it) })
+                bytes = parcel.dataSize()
+            } finally {
+                parcel.recycle()
+            }
+        }
+        return bytes
     }
 
     // Ends the page's process, as Android does to free memory.

@@ -100,6 +100,9 @@ describe('parseRepertoire', () => {
 
     expect(nodeAt(tree, 'e4').comment).toBe('Aim at f7');
     expect(nodeAt(tree, 'e4 e5').comment).toBe('');
+    // A chess.com game, with a clock time after every move, adds nothing to another's comments.
+    const merged = parseRepertoire(pgnOf('1. e4 {[%clk 0:05:00]} *', '1. e4 {Best by test.} *'));
+    expect(nodeAt(merged, 'e4').comment).toBe('Best by test.');
   });
 
   test('gives each line the introductions of the games whose moves it goes through', () => {
@@ -114,12 +117,17 @@ describe('parseRepertoire', () => {
     // A game without moves, such as a study's introduction chapter, is in no line.
     const chapters = pgnOf('{About this study} *', '{First chapter} 1. e4 *');
     expect(introductionOf(chapters, 'e4')).toBe('First chapter');
+    // Nor is a game in a line that leaves it partway.
+    const branches = pgnOf('{Open Games} 1. e4 e5 *', '{Sicilian} 1. e4 c5 *');
+    expect(introductionOf(branches, 'e4 e5')).toBe('Open Games');
+    expect(introductionOf(branches, 'e4 c5')).toBe('Sicilian');
   });
 
   test('shows annotation glyphs written as symbols or numbers once each, not unknown ones', () => {
     // $146 (a novelty) and $22 (zugzwang) are among Lichess's glyphs; $200 has no symbol.
+    // The second game rates 1. e4 and marks 2... Nc6 as a novelty too.
     const tree = parseRepertoire(
-      pgnOf('1. e4! e5?! 2. Nf3 $14 Nc6 $146 $22 3. Bc4 $200 *', '1. e4 $1 *'),
+      pgnOf('1. e4! e5?! 2. Nf3 $14 Nc6 $146 $22 3. Bc4 $200 *', '1. e4 $1 e5 2. Nf3 Nc6 $146 *'),
     );
 
     expect(nodeAt(tree, 'e4').glyphs).toEqual(['!']);
@@ -283,10 +291,24 @@ describe('parseRepertoire', () => {
 });
 
 describe('lines', () => {
-  test('lists each path from the start to a leaf: the main line, then each variation', () => {
-    const tree = parseRepertoire('1. e4 e5 (1... c5 2. Nf3 (2. c3)) 2. Nf3 *');
+  test('lists the lines as written: the main line, then each variation where it starts', () => {
+    const tree = parseRepertoire('1. e4 e5 (1... c5 2. Nf3 (2. c3)) 2. Nf3 (2. Bc4) Nc6 *');
 
-    expect(lines(tree).map(movesOf)).toEqual(['e4 e5 Nf3', 'e4 c5 Nf3', 'e4 c5 c3']);
+    expect(lines(tree).map(movesOf)).toEqual([
+      'e4 e5 Nf3 Nc6',
+      'e4 c5 Nf3',
+      'e4 c5 c3',
+      'e4 e5 Bc4',
+    ]);
+  });
+
+  test('lists the lines in the order of the games that add their last moves', () => {
+    // In the tree, the second game's variation and the third game sit under the first game's 1. e4.
+    const tree = parseRepertoire(
+      pgnOf('1. e4 e5 (1... e6) *', '1. d4 (1. e4 c5) d5 *', '1. e4 c6 *'),
+    );
+
+    expect(lines(tree).map(movesOf)).toEqual(['e4 e5', 'e4 e6', 'd4 d5', 'e4 c5', 'e4 c6']);
   });
 
   test('finds no line in a tree without moves', () => {
@@ -387,6 +409,16 @@ describe('findChild', () => {
 
     expect(played.san).toBe('gxh8=Q+');
     expect(findChild(beforePromotion, played).san).toBe('gxh8=N');
+  });
+
+  test('finds the promotion to a queen, not an under-promotion the PGN gives first', () => {
+    const moves = '1. h4 g5 2. hxg5 h5 3. gxh6 Bg7 4. hxg7 Nf6 5.';
+    const promotions = parseRepertoire(pgnOf(`${moves} gxh8=N *`, `${moves} gxh8=Q+ *`));
+    const beforePromotion = nodeAt(promotions, 'h4 g5 hxg5 h5 gxh6 Bg7 hxg7 Nf6');
+
+    const played = boardMove(beforePromotion.fen, 'g7', 'h8');
+
+    expect(findChild(beforePromotion, played).san).toBe('gxh8=Q+');
   });
 
   test('finds nothing for a move that is not in the tree', () => {

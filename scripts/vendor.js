@@ -14,7 +14,9 @@ copy(
   '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2',
   'inter-latin-wght-normal.woff2',
 );
-copy('chessops/dist', 'chessops', file => !/\.(d\.ts|map)$/.test(file));
+// Not its types, source maps, or the modules that neither the app nor chessops loads.
+const unused = /\.(d\.ts|map)$|[\\/](debug|index|transform)\.js$/;
+copy('chessops/dist', 'chessops', file => !unused.test(file));
 copy('@badrap/result/dist/mjs/index.mjs', 'result.js');
 // Under a name without its version, which only this script has to know. The script loads the
 // .wasm file of its own name.

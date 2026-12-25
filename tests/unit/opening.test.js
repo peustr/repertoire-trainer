@@ -2,6 +2,7 @@
 // the stand-in of fakeStockfish).
 import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import * as engine from '../../web/js/engine.js';
 import * as store from '../../web/js/store.js';
 import { pageState } from '../../web/js/ui.js';
 import {
@@ -14,7 +15,14 @@ import {
 } from './helpers/board.js';
 import { nextFrame } from './helpers/frame.js';
 import { freshCopy } from './helpers/modules.js';
-import { button, OPENING_ID, openingOf, setWindowSize, showPage } from './helpers/pages.js';
+import {
+  button,
+  doubleText,
+  OPENING_ID,
+  openingOf,
+  setWindowSize,
+  showPage,
+} from './helpers/pages.js';
 import { fakeStockfish, info } from './helpers/stockfish.js';
 import { limitStorage, storageUsed } from './helpers/storage.js';
 import { nodeAt, pgnOf } from './helpers/tree.js';
@@ -27,11 +35,26 @@ const ITALIAN =
 let renderOpening;
 let stockfish;
 // opening.js remembers, while the app runs, where each opening was left and whether Stockfish is
-// on; each test has a copy of its own.
+// on; each test has a copy of its own. Every copy uses the same engine.js, which each test starts
+// with ended, whatever the test before left.
 beforeEach(async () => {
   stockfish = fakeStockfish();
+  engine.quit();
   ({ renderOpening } = await freshCopy('opening.js'));
 });
+
+// Restarts opening.js as Android restarting the app does: the page's history entry is kept, and
+// the module starts anew.
+async function restart() {
+  ({ renderOpening } = await freshCopy('opening.js'));
+}
+
+// Restarts opening.js with a history entry saved with Stockfish on or off, the opening left at `at`
+// (the child indices from the start) and the board flipped or not.
+async function restartWith({ at = [], engine = false, flipped = false }) {
+  history.replaceState({ remembered: { engine, at: { [OPENING_ID]: at } }, flipped }, '');
+  await restart();
+}
 
 // Shows the opening page for a PGN, returning its tree, its board and leave().
 function showOpening(pgn = ITALIAN, colour = 'white') {
@@ -86,13 +109,13 @@ function colourOf(value) {
   return colour;
 }
 
-// Opens the opening on 1. e4, whose comment is "King pawn", in a window of the given size, with
-// Stockfish on or off and set to show `lines` lines.
-async function showInWindow(width, height, engineOn, lines) {
+// Opens the opening on 1. e4, whose comment is "King pawn" in ITALIAN, in a window of the given
+// size, with Stockfish on or off and set to show `lines` lines.
+async function showInWindow(width, height, engineOn, lines, pgn = ITALIAN) {
   await setWindowSize(width, height);
   store.saveEngineSettings({ depth: 20, lines, memory: 64 });
-  history.replaceState({ at: [0], engine: engineOn }, '');
-  return showOpening();
+  await restartWith({ at: [0], engine: engineOn });
+  return showOpening(pgn);
 }
 
 // Opens the opening on 1. e4 in a window of the given size, as showInWindow() does, and plays 13
@@ -121,6 +144,12 @@ describe('moving through the opening', () => {
 
     expect(moveList()).toBe('1.e4 e5 (1...c5 2.Nf3) 2.Nf3! Nc6 3.Bc4 (3.Bb5 a6) 3...Bc5');
     expect(textOf('.move.mine')).toEqual(['1.e4', '2.Nf3', '2.Nf3!', '3.Bc4', '3.Bb5']);
+    // The user's moves bold and in ink, the opponent's dimmed.
+    const mine = getComputedStyle(document.querySelector('.move.mine'));
+    const theirs = getComputedStyle(document.querySelector('.move:not(.mine)'));
+    expect(Number(mine.fontWeight)).toBeGreaterThan(Number(theirs.fontWeight));
+    expect(mine.color).toBe(colourOf('var(--ink)'));
+    expect(theirs.color).toBe(colourOf('var(--muted)'));
     // Each variation on lines of its own, and annotations in flame, apart from the move.
     const variation = document.querySelector('.variation');
     const box = el => el.getBoundingClientRect();
@@ -172,6 +201,8 @@ describe('moving through the opening', () => {
 
     expect(activeMove()).toBe('3...Bc5');
     await expectPosition(boardEl, nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4 Bc5'));
+    await button('Previous move').click();
+    expect(activeMove()).toBe('3.Bc4');
   });
 
   test("shows each game's comment on a move on a line of its own", async () => {
@@ -361,17 +392,6 @@ describe('exploring moves that are not in the PGN', () => {
     expect(activeMove()).toBe('e5');
   });
 
-  test('reopens on the move of the PGN where the scratch line starts', async () => {
-    const { leave } = await exploreBishopsOpening();
-    leave();
-
-    history.pushState({ openedInApp: true }, '', `#/opening/${OPENING_ID}`); // from the library
-    showOpening();
-
-    expect(activeMove()).toBe('e5');
-    expect(scratchMoves()).toEqual([]);
-  });
-
   test("numbers a scratch line that starts with Black's move", async () => {
     const { boardEl } = showOpening();
     await tapMove('2.Nf3!');
@@ -396,8 +416,8 @@ describe('exploring moves that are not in the PGN', () => {
     }
   });
 
-  // Phones whose windows, without the system bars, leave the panel little room (with 3 lines at
-  // 360x728, see the next test but one).
+  // Phones whose windows, without the system bars, leave the panel little room. The scratch line
+  // shrinks to fit, rather than hide Stockfish's lines.
   test.each([
     ['5 Stockfish lines', 360, 728, true, 5],
     ['Stockfish off', 360, 640, false, 3],
@@ -406,33 +426,10 @@ describe('exploring moves that are not in the PGN', () => {
     const active = await exploreInWindow(width, height, engineOn, lines);
 
     expect(active.textContent).toBe('Nf6');
-    expect(isInView(document.querySelector('.scratch'), active)).toBe(true);
-    expect(isInView(document.querySelector('.info'), active)).toBe(true);
-  });
-
-  test('shows Stockfish’s lines again when the user steps back into the PGN', async () => {
-    // Text 30% larger, as with a larger font size in Android's settings, makes the box of
-    // Stockfish's lines and the scratch line scroll to keep the scratch move in view.
-    const largerText = document.head.appendChild(document.createElement('style'));
-    largerText.textContent = '.info > * { zoom: 1.3 }';
-    onTestFinished(() => largerText.remove());
-    await exploreInWindow(360, 568, true, 3);
     const info = document.querySelector('.info');
-    expect(info.scrollTop).toBeGreaterThan(0);
-
-    for (let i = 0; i < 13; i++) await button('Previous move').click();
-
-    expect(activeMove()).toBe('1.e4');
-    expect(info.scrollTop).toBe(0);
-  });
-
-  test('shrinks the scratch line to fit, rather than hide Stockfish’s lines', async () => {
-    const active = await exploreInWindow(360, 728, true, 3);
-
-    const info = document.querySelector('.info');
-    expect(isInView(info, document.querySelector('.engine-lines'))).toBe(true);
     expect(isInView(document.querySelector('.scratch'), active)).toBe(true);
     expect(isInView(info, active)).toBe(true);
+    if (engineOn) expect(isInView(info, document.querySelector('.engine-lines'))).toBe(true);
   });
 });
 
@@ -469,6 +466,32 @@ describe('short windows', () => {
     }
   });
 
+  // A scratch line kept while the board is back on the commented PGN move it starts from. The
+  // smallest panel has room for a line of the comment and a row of the scratch line, so a longer
+  // comment gives up its other lines, which its box scrolls to; once the board has the window's
+  // width, the panel grows, and a longer comment shows whole.
+  const twoLines = 'King pawn: it opens lines for the queen and the king’s bishop';
+  test.each([
+    ['a one-line comment', 360, 568, 'King pawn', true],
+    ['a two-line comment', 360, 568, twoLines, false],
+    ['a two-line comment', 360, 780, twoLines, true],
+  ])('keeps a scratch line in view with %s and 3 Stockfish lines at %ix%i', async (...args) => {
+    const [, width, height, text, wholeComment] = args;
+    const { boardEl } = await showInWindow(width, height, true, 3, `1. e4 {${text}} e5 *`);
+    await playMove(boardEl, 'a7', 'a6');
+    await playMove(boardEl, 'a2', 'a3');
+    await button('Previous move').click();
+    await button('Previous move').click();
+
+    expect(activeMove()).toBe('1.e4');
+    expect(scratchMoves()).toEqual(['1...a6', '2.a3']);
+    const info = document.querySelector('.info');
+    for (const box of info.children) expect(isInView(info, box), box.className).toBe(true);
+    expect(info.getBoundingClientRect().bottom).toBeLessThanOrEqual(innerHeight);
+    const comment = document.querySelector('.comment');
+    expect(comment.scrollHeight <= comment.clientHeight).toBe(wholeComment);
+  });
+
   test('scrolls the page in a window too short for the smallest board and panel', async () => {
     await showInWindow(412, 430, false, 3);
 
@@ -486,14 +509,36 @@ describe('short windows', () => {
     expect(scratch.getBoundingClientRect().height).toBeLessThanOrEqual(102); // two rows
   });
 
+  // The smallest windows that the smallest board and panel fit, with 3 Stockfish lines; and windows
+  // they fit at Android's largest font size, which doubles the text while the boxes' paddings and
+  // the rows of moves, 48px, stay as they are.
   test.each([
-    [320, 568],
-    [360, 568],
-  ])('fits the page, with 3 Stockfish lines, in %ix%i', async (width, height) => {
-    await showInWindow(width, height, true, 3);
+    [3, 320, 612, false],
+    [3, 360, 612, false],
+    [3, 360, 740, true],
+    [5, 412, 850, true],
+  ])('fits the page, with %i Stockfish lines, in %ix%i; largest font size: %s', async (...args) => {
+    const [lines, width, height, largestFont] = args;
+    if (largestFont) {
+      for (const [selector, size] of [
+        ['body', 15],
+        ['h1', 18],
+        ['.switch', 13.5],
+        ['button', 15],
+        ['.comment', 14],
+        ['.engine-lines', 13],
+        ['.depth', 12],
+      ]) {
+        doubleText(selector, size);
+      }
+    }
+    await showInWindow(width, height, true, lines);
 
     expect(pageScrolls()).toBe(false);
     expect(commentShows()).toBe(true);
+    expect(rowOfMovesShows()).toBe(true);
+    const info = document.querySelector('.info');
+    expect(isInView(info, document.querySelector('.engine-lines'))).toBe(true);
   });
 });
 
@@ -548,20 +593,37 @@ describe('reopening', () => {
     const first = showOpening();
     await stockfishSwitch().click();
     await tapMove('e5');
-    await playMove(first.boardEl, 'f1', 'c4');
+    await playMove(first.boardEl, 'f1', 'c4'); // a scratch line, which isn't kept
     first.leave();
 
     history.pushState({ openedInApp: true }, '', `#/opening/${OPENING_ID}`); // from the library
     const { tree, boardEl } = showOpening();
 
     expect(activeMove()).toBe('e5');
+    expect(scratchMoves()).toEqual([]);
     await expectPosition(boardEl, nodeAt(tree, 'e4 e5'));
     await expect.element(stockfishSwitch()).toBeChecked();
     expect(stockfish.worker.received).toContain(`position fen ${nodeAt(tree, 'e4 e5').fen}`);
   });
 
+  test('reopens on the last move shown, Stockfish as it was, after Android restarts', async () => {
+    const first = showOpening();
+    await stockfishSwitch().click();
+    await tapMove('3.Bc4');
+    first.leave();
+
+    await restart();
+    const { tree } = showOpening();
+
+    expect(activeMove()).toBe('3.Bc4');
+    await expect.element(stockfishSwitch()).toBeChecked();
+    expect(stockfish.worker.received).toContain(
+      `position fen ${nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4').fen}`,
+    );
+  });
+
   test('takes the position, Stockfish and flip from a restarted app’s saved state', async () => {
-    history.replaceState({ at: [0, 0, 0], engine: true, flipped: true }, '');
+    await restartWith({ at: [0, 0, 0], engine: true, flipped: true });
 
     const { tree, boardEl } = showOpening();
 
@@ -571,13 +633,17 @@ describe('reopening', () => {
     expect(stockfish.worker.received).toContain(`position fen ${nodeAt(tree, 'e4 e5 Nf3').fen}`);
   });
 
+  // In a window too short for the page, which then scrolls too.
   test('scrolls the move list, and nothing else, to show the move on the board', async () => {
-    history.replaceState({ at: Array(80).fill(0) }, '');
+    await setWindowSize(412, 430);
+    await restartWith({ at: Array(80).fill(0) });
 
     showOpening(KNIGHT_SHUFFLE);
 
     expect(moveListBox().scrollTop).toBeGreaterThan(0);
     expect(isInView(moveListBox(), document.querySelector('.moves .active'))).toBe(true);
+    expect(document.querySelector('#app').scrollHeight).toBeGreaterThan(innerHeight);
+    expect(document.querySelector('#app').scrollTop).toBe(0);
     expect(document.scrollingElement.scrollTop).toBe(0);
   });
 
@@ -610,7 +676,7 @@ describe('reopening', () => {
   });
 
   test('scrolls the move list to the move a scratch line starts from', async () => {
-    history.replaceState({ at: Array(80).fill(0) }, '');
+    await restartWith({ at: Array(80).fill(0) });
     const { boardEl } = showOpening(KNIGHT_SHUFFLE);
     moveListBox().scrollTop = 0;
 
@@ -632,7 +698,7 @@ describe('Stockfish', () => {
     await stockfishSwitch().click();
     expect(engineMessage()).toBe('Analysing…');
     expect(evalBar().hidden).toBe(false);
-    expect(pageState().engine).toBe(true);
+    expect(pageState().remembered.engine).toBe(true);
     stockfish.say(
       info(12, { multipv: 1, cp: 30, pv: BEST_LINE }),
       info(12, { multipv: 2, cp: 22, pv: 'd2d4' }),
@@ -648,7 +714,7 @@ describe('Stockfish', () => {
     expect(stockfish.worker.terminated).toBe(true);
     expect(engineMessage()).toBe('');
     expect(evalBar().hidden).toBe(true);
-    expect(pageState().engine).toBe(false);
+    expect(pageState().remembered.engine).toBe(false);
   });
 
   test('cuts a line too long for the page short, keeping its depth in view', async () => {
@@ -741,7 +807,7 @@ describe('Stockfish', () => {
     ['mate in 3 by White', '#3', { mate: 3 }],
     ['mate in 2 by Black', '#-2', { mate: -2 }],
   ])('shows a score of %s as %s', async (_, shown, score) => {
-    history.replaceState({ engine: true }, '');
+    await restartWith({ engine: true });
     showOpening();
 
     stockfish.say(info(10, { ...score, pv: 'e2e4' }));
@@ -750,7 +816,7 @@ describe('Stockfish', () => {
   });
 
   test('fills the eval bar for the side that mates', async () => {
-    history.replaceState({ engine: true }, '');
+    await restartWith({ engine: true });
     showOpening();
 
     stockfish.say(info(20, { mate: 5, pv: 'e2e4' }));
@@ -760,7 +826,7 @@ describe('Stockfish', () => {
   });
 
   test('fills the eval bar no further for a score above 10 pawns, as Lichess does', async () => {
-    history.replaceState({ engine: true }, '');
+    await restartWith({ engine: true });
     showOpening();
 
     stockfish.say(info(20, { cp: 1500, pv: 'e2e4' }));
@@ -780,7 +846,7 @@ describe('Stockfish', () => {
       50,
     ],
   ])('says %s instead of analysing, stopping the search', async (_, pgn, plies, message, bar) => {
-    history.replaceState({ at: Array(plies - 1).fill(0), engine: true }, ''); // the move before
+    await restartWith({ at: Array(plies - 1).fill(0), engine: true }); // the move before
     showOpening(pgn);
 
     await button('Next move').click();
@@ -793,7 +859,7 @@ describe('Stockfish', () => {
   });
 
   test('reopens on checkmate without starting Stockfish, the bar full for the winner', async () => {
-    history.replaceState({ at: Array(7).fill(0), engine: true }, '');
+    await restartWith({ at: Array(7).fill(0), engine: true });
 
     showOpening('1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# *');
 
@@ -824,6 +890,17 @@ describe('Stockfish', () => {
 });
 
 describe('Stockfish settings', () => {
+  test('offer depths of 12 to 30 in steps of 2, 1 to 5 lines, and 16 to 256 MB', async () => {
+    showOpening();
+
+    await button('Stockfish settings').click();
+
+    const choices = name => [...setting(name).element().options].map(option => option.text);
+    expect(choices('Depth')).toEqual(['12', '14', '16', '18', '20', '22', '24', '26', '28', '30']);
+    expect(choices('Lines')).toEqual(['1', '2', '3', '4', '5']);
+    expect(choices('Memory')).toEqual(['16 MB', '32 MB', '64 MB', '128 MB', '256 MB']);
+  });
+
   test('show the current settings; saving them restarts Stockfish with the new ones', async () => {
     showOpening();
     await stockfishSwitch().click();
@@ -874,7 +951,7 @@ describe('Stockfish settings', () => {
     await button('Stockfish settings').click();
     await button('Save').click();
 
-    expect(store.engineSettings()).toEqual({});
+    expect(store.engineSettings()).toBeNull();
     expect(stockfish.workers).toHaveLength(1);
     expect(stockfish.worker.terminated).toBe(false);
   });
@@ -887,7 +964,7 @@ describe('Stockfish settings', () => {
     await setting('Depth').selectOptions('30');
     await button('Cancel').click();
 
-    expect(store.engineSettings()).toEqual({});
+    expect(store.engineSettings()).toBeNull();
     expect(stockfish.workers).toHaveLength(1);
     expect(stockfish.worker.terminated).toBe(false);
   });
@@ -903,7 +980,7 @@ describe('Stockfish settings', () => {
 
     const message = 'There is not enough storage space left to save these settings.';
     await expect.element(page.getByText(message)).toBeVisible();
-    expect(store.engineSettings()).toEqual({});
+    expect(store.engineSettings()).toBeNull();
     expect(stockfish.worker.terminated).toBe(false);
   });
 });

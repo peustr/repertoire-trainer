@@ -51,17 +51,17 @@ describe('starting', () => {
     ]);
   });
 
-  test('uses the saved settings, and the default for any setting not saved', () => {
-    store.saveEngineSettings({ lines: 5, memory: 128 });
+  test('uses the saved settings', () => {
+    store.saveEngineSettings({ depth: 14, lines: 5, memory: 128 });
 
     analyse(START);
 
-    expect(engine.settings()).toEqual({ depth: 20, lines: 5, memory: 128 });
+    expect(engine.settings()).toEqual({ depth: 14, lines: 5, memory: 128 });
     expect(newCommands()).toEqual(
       expect.arrayContaining([
         'setoption name Hash value 128',
         'setoption name MultiPV value 5',
-        'go depth 20',
+        'go depth 14',
       ]),
     );
   });
@@ -341,7 +341,8 @@ describe('while the app is out of sight', () => {
 
     setPageHidden(true);
     expect(newCommands()).toEqual(['stop']);
-    stockfish.say('bestmove e2e4');
+    stockfish.say(info(9, { cp: 25, pv: 'e2e4' }), 'bestmove e2e4'); // as it stops: left out
+    await nextFrame();
     expect(newCommands()).toEqual([]);
 
     setPageHidden(false);

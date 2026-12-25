@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { renderDrill } from '../../web/js/drill.js';
 import { expectArrows, expectPosition, isFlipped, playMove } from './helpers/board.js';
+import { watchListeners } from './helpers/listeners.js';
 import {
   button,
   doubleText,
@@ -321,20 +322,49 @@ describe('short windows', () => {
     expect(heading.scrollHeight).toBeLessThanOrEqual(heading.clientHeight); // not cut short
   });
 
-  test('keeps the message, "Show move" and the comment in view, in a short window', async () => {
-    await setWindowSize(360, 568);
+  // Plays another line's move in a drill whose introduction is a comment of two lines.
+  async function playAnotherLinesMove() {
     const intro = '{Develop quickly, castle early and fight for the centre with pawns.}';
     const { boardEl } = showDrill(`${intro} 1. e4 e5 2. Nf3 (2. Bc4) *`);
     await playMove(boardEl, 'e2', 'e4');
     waitFor(OPPONENT_DELAY_MS);
     await playMove(boardEl, 'f1', 'c4');
-
     expect(status()).toBe('Bc4 belongs to another of your lines. Play this line’s move.');
+  }
+
+  test('keeps the message, "Show move" and the comment in view, in a short window', async () => {
+    await setWindowSize(360, 568);
+    await playAnotherLinesMove();
+
     const panel = document.querySelector('.panel .scroll').getBoundingClientRect();
     for (const shown of document.querySelectorAll('.status, .show-move, .comment')) {
       const box = shown.getBoundingClientRect();
       expect(box.top >= panel.top && box.bottom <= panel.bottom, shown.className).toBe(true);
     }
+  });
+
+  test('shows "Show move" and the comment at the largest font size on a small phone', async () => {
+    await setWindowSize(360, 640);
+    // Android's largest font size doubles the text (style.css counts the panel's room in lh).
+    for (const [selector, size] of [
+      ['body', 15],
+      ['h1', 18],
+      ['.status', 17],
+      ['.comment', 14],
+      ['button', 15],
+    ]) {
+      doubleText(selector, size);
+    }
+    await playAnotherLinesMove();
+
+    const message = document.querySelector('.status').getBoundingClientRect();
+    expect(message.height).toBeGreaterThan(3 * 2 * 17 * 1.5); // four lines, where it took two
+    expect(document.querySelector('.show-move').getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      innerHeight,
+    );
+    const comment = document.querySelector('.comment');
+    const firstLineBottom = comment.getBoundingClientRect().top + 9 + 2 * 14 * 1.6;
+    expect(firstLineBottom).toBeLessThanOrEqual(innerHeight);
   });
 });
 
@@ -353,7 +383,12 @@ describe('the end of the drill', () => {
 
   test('sums up lines done and lines with mistakes, then goes back to the opening', async () => {
     history.replaceState(null, '', `#/drill/${OPENING_ID}`);
+    const listenersOn = watchListeners([
+      [window, 'window'],
+      [document, 'document'],
+    ]);
     const { boardEl } = showDrill(OPEN_GAMES);
+    expect(listenersOn()).not.toEqual([]); // the board's, which follow drags and resizes
 
     await playOpenGames(boardEl, [2, 0]);
 
@@ -362,6 +397,7 @@ describe('the end of the drill', () => {
       '2 lines done 1 line with mistakes Back to opening',
     );
     expect(document.querySelector('.board')).toBeNull();
+    expect(listenersOn()).toEqual([]); // the board is gone with its listeners
     await button('Back to opening').click();
     expect(location.hash).toBe(`#/opening/${OPENING_ID}`);
   });

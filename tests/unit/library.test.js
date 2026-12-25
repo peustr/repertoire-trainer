@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { renderLibrary } from '../../web/js/library.js';
 import * as store from '../../web/js/store.js';
+import { contrast } from './helpers/colours.js';
 import { button, doubleText, setWindowSize, showPage } from './helpers/pages.js';
 import { failWrites, limitStorage, storageUsed } from './helpers/storage.js';
 
@@ -19,19 +20,6 @@ const cards = () => [...document.querySelectorAll('.card .open')].map(card => ca
 const nameField = () => page.getByRole('textbox', { name: 'Name' });
 const pgnField = () => page.getByPlaceholder('…or paste PGN here');
 const dialog = () => page.getByRole('dialog');
-
-// The contrast ratio of two colours as getComputedStyle gives them: "rgb(…)", with channels up to
-// 255, or "color(srgb …)", with channels up to 1 (WCAG 2's formula).
-function contrast(first, second) {
-  const luminance = colour => {
-    const scale = colour.startsWith('color(') ? 1 : 255;
-    const [r, g, b] = colour.match(/[\d.]+/g).map(channel => channel / scale);
-    const linear = c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-  };
-  const [lighter, darker] = [luminance(first), luminance(second)].sort((a, b) => b - a);
-  return (lighter + 0.05) / (darker + 0.05);
-}
 
 describe('the list', () => {
   test('shows each opening as added, with colour, lines and what its PGN left out', async () => {
@@ -64,6 +52,22 @@ describe('the list', () => {
     const text = document.createRange();
     text.selectNode(name.lastChild); // its text, after the colour dot
     expect(text.getBoundingClientRect().height).toBeLessThanOrEqual(name.clientHeight);
+  });
+
+  test('shows a name too long for one line whole, on two lines, on a small phone', async () => {
+    await setWindowSize(360, 640);
+    const name = 'Sicilian Defence: Najdorf Variation';
+    store.addOpening({ name, colour: 'white', ...SUMMARY }, ITALIAN_PGN);
+    showLibrary();
+
+    const nameBox = document.querySelector('.name');
+    expect(nameBox.scrollWidth).toBeLessThanOrEqual(nameBox.clientWidth);
+    expect(nameBox.scrollHeight).toBeLessThanOrEqual(nameBox.clientHeight);
+    expect(nameBox.textContent).toBe(name);
+    // The card's buttons stay on the screen beside it.
+    for (const cardButton of document.querySelectorAll('.card button')) {
+      expect(cardButton.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth);
+    }
   });
 
   test('grows the colour dot with the name, at a larger font size', async () => {
@@ -131,15 +135,17 @@ describe('adding an opening', () => {
   // A PGN file as the file picker gives it.
   const pgnFile = (name, content = ITALIAN_PGN) => new File([content], name);
   const choose = file => userEvent.upload(document.querySelector('input[type=file]'), file);
-  // A file chosen as the file picker's change event gives it (userEvent.upload sends a copy).
+  // A file chosen as the file picker's change event gives it (userEvent.upload sends a copy). The
+  // input then has its own, empty list of files again.
   const chooseAsGiven = file => {
     const fileInput = document.querySelector('input[type=file]');
     Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
     fileInput.dispatchEvent(new Event('change'));
+    delete fileInput.files;
   };
   // A file from the cloud, read slowly: its reading ends when finishReading() is called.
-  async function cloudFile(name) {
-    const file = pgnFile(name);
+  async function cloudFile(name, content) {
+    const file = pgnFile(name, content);
     const bytes = await file.arrayBuffer();
     let finish;
     file.arrayBuffer = () => new Promise(resolve => (finish = () => resolve(bytes)));
@@ -176,6 +182,40 @@ describe('adding an opening', () => {
 
     expect(pgnField().element().value).toBe('1. d4 d5 2. c4 *');
     expect(nameField().element().value).toBe('QGD');
+  });
+
+  test('still shows a file being read when the picker is opened again and closed', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    const { file, finishReading } = await cloudFile('Italian.pgn');
+    chooseAsGiven(file);
+
+    await choose([]);
+    await finishReading();
+
+    expect(nameField().element().value).toBe('Italian');
+    expect(pgnField().element().value).toBe(ITALIAN_PGN);
+  });
+
+  test('leaves the page responsive when cancelled while a file is still being read', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    const { file, finishReading } = await cloudFile('Many.pgn', `${ITALIAN_PGN}\n\n`.repeat(5000));
+    chooseAsGiven(file);
+    await button('Cancel').click();
+    // Tasks of over 50 ms, during which the page can't respond; but not those of the frames around
+    // the test's, Vitest's own.
+    const longTasks = [];
+    const observer = new PerformanceObserver(list =>
+      longTasks.push(...list.getEntries().filter(task => task.name === 'self')),
+    );
+    observer.observe({ type: 'longtask' });
+
+    await finishReading();
+    await new Promise(resolve => setTimeout(resolve, 600)); // past the wait before a PGN is read
+
+    observer.disconnect();
+    expect(longTasks).toEqual([]);
   });
 
   test("fits the file button's text in it at the largest font size on a small phone", async () => {
@@ -277,7 +317,8 @@ describe('adding an opening', () => {
     await expect.element(nameField()).toHaveValue('');
   });
 
-  // The largest file the Add dialog takes (library.js).
+  // The largest file the Add dialog takes (library.js). MainActivity.kt has the same limit, which
+  // MainActivityTest.kt checks against the same 5 MB: the two tests keep the two limits equal.
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
   test('refuses a file too large for a PGN, such as a video, without reading it', async () => {
@@ -368,15 +409,24 @@ describe('adding an opening', () => {
     vi.advanceTimersByTime(1);
     expect(note()).toBe('1 illegal move: 2.\u00a0Ke3. Lines through it stop before it.');
 
-    // Eight first moves that are illegal, each in a game of its own.
+    // First moves that are illegal, each in a game of its own: five are listed, then a count.
     const illegal = ['Ke2', 'Ke3', 'Qd3', 'Rh3', 'Bb5', 'O-O-O', 'Kd1', 'Nd2'];
-    const endgame = '[SetUp "1"]\n[FEN "8/8/8/4k3/8/8/8/4K3 w - - 0 1"]\n\n1. Kd1 *';
     const games = illegal.map(move => `1. ${move} *`);
+    const firstFive = '1.\u00a0Ke2, 1.\u00a0Ke3, 1.\u00a0Qd3, 1.\u00a0Rh3, 1.\u00a0Bb5';
+    type(games.slice(0, 5).join('\n\n'));
+    vi.advanceTimersByTime(300);
+    expect(note()).toBe(`5 illegal moves: ${firstFive}. Lines through them stop before them.`);
+    type(games.slice(0, 6).join('\n\n'));
+    vi.advanceTimersByTime(300);
+    expect(note()).toBe(
+      `6 illegal moves: ${firstFive} and 1 more. Lines through them stop before them.`,
+    );
+
+    const endgame = '[SetUp "1"]\n[FEN "8/8/8/4k3/8/8/8/4K3 w - - 0 1"]\n\n1. Kd1 *';
     type([...games, endgame, endgame].join('\n\n'));
     vi.advanceTimersByTime(300);
     expect(note()).toBe(
-      '8 illegal moves: 1.\u00a0Ke2, 1.\u00a0Ke3, 1.\u00a0Qd3, 1.\u00a0Rh3, ' +
-        '1.\u00a0Bb5 and 3 more. Lines through them stop before them. ' +
+      `8 illegal moves: ${firstFive} and 3 more. Lines through them stop before them. ` +
         '2 games start from another position and are left out.',
     );
 

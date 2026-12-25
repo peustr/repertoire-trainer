@@ -10,6 +10,8 @@
   src: url(vendor/inter-latin-wght-normal.woff2) format('woff2-variations');
 }
 
+/* The palette. android/app/src/main/res/values/colors.xml repeats paper and ink for the window
+   and the icon. */
 :root {
   --paper: #252422;
   --sand: #403d39;
@@ -237,19 +239,23 @@ button.danger {
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
-  min-width: 0;
   min-height: 68px;
   padding: 10px 14px;
   text-align: left;
 }
 
+/* A name too long for one line takes two, so that names which start alike can be told apart; a
+   longer one is cut short. */
 .name {
+  display: -webkit-box;
   overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-size: 16px;
   font-weight: 650;
   line-height: 1.35; /* room for the tails of g, j, p, q and y, which overflow: hidden would cut */
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal; /* in place of the buttons' nowrap */
+  overflow-wrap: anywhere;
 }
 
 .meta {
@@ -426,41 +432,46 @@ textarea {
    is on. The panel under the board (comment, Stockfish's lines, moves, a drill's status) keeps
    --panel-room, and gives up room down to --panel-least only once the board is at its smallest;
    in a shorter window the page scrolls (#app). Neither depends on what the panel shows, so the
-   board keeps its size from move to move. The sums are for the default font size: at a larger
-   one, the boxes in the panel scroll what doesn't fit.
-   On the opening page a row of moves is 48px (.move), and the move list adds 8px of padding
-   (.opening .scroll). A comment's line is 22.4px; its box adds 26px of padding, border and margin
-   (.comment). A row of the scratch line takes 62px with its padding, border and margin
-   (.scratch). */
-.opening {
-  --engine-lines: 0px; /* the room of Stockfish's lines, when they show (.opening.engine) */
-  /* a comment's first two lines, 71px, and two rows of moves, 104px */
-  --panel-room: calc(175px + var(--engine-lines));
-  /* a row of the scratch line, 62px (or a comment's first line), and a row of moves, 56px */
-  --panel-least: calc(118px + var(--engine-lines));
-  /* Stockfish's lines: text of this size, in rows of a line of this height with this much padding
-     and border (.engine-lines) */
-  --engine-font-size: 13px;
-  --engine-line-height: 1.4;
-  --engine-row-padding: 4px;
+   board keeps its size from move to move.
+   Both add up the sizes of the panel's boxes at the default font size, in --text-px: a pixel that
+   grows with Android's font size, as text and lh do (px don't). So the board gives up room as the
+   text grows. --panel-room counts the paddings and the 48px buttons in it too, though they don't
+   grow: the extra room goes to text that wraps onto more lines, so that the panel shows about as
+   much as at the default font size. A drill's --panel-least does the same, as its status shows
+   whole. The opening page's counts only its text in --text-px, as what it keeps doesn't wrap: a
+   line of the comment, which scrolls, and a row of each of the others. At a smaller font size
+   --text-px stays 1px, as the paddings and buttons don't shrink. */
+.panel {
+  --text-px: max(1px, 1lh / 22.5); /* the panel's line is 15px × 1.5 at the default font size */
 }
 
-/* Stockfish's lines take a row each (--rows, set by opening.js), with their box's border and
-   margin, 10px (.engine-lines). */
+/* On the opening page: a row of moves, 48px (.move), and the move list's padding, 8px (.opening
+   .scroll); a comment's line, 14px × 1.6, and its box's padding, border and margin, 26px
+   (.comment); the scratch line's box, 14px (.scratch); and Stockfish's lines, if they show. */
+.opening .panel {
+  --panel-room: calc(var(--text-px) * (2 * 14 * 1.6 + 26 + 2 * 48 + 8) + var(--engine-lines));
+  --panel-least: calc(
+    var(--text-px) * 14 * 1.6 + 26px + 48px + 14px + 48px + 8px + var(--engine-lines)
+  );
+  --engine-lines: 0px;
+}
+
+/* Stockfish's lines take a row each (--rows, set by opening.js): a line, 13px × 1.4, and 4px
+   (.engine-lines); and their box's border and margin, 10px. They don't wrap. */
+.opening.engine .panel {
+  --engine-lines: calc(var(--rows) * (var(--text-px) * 13 * 1.4 + 4px) + 10px);
+}
+
 .opening.engine {
   --eval-height: 8px;
-  --engine-lines: calc(
-    var(--rows) *
-      (var(--engine-line-height) * var(--engine-font-size) + var(--engine-row-padding)) + 10px
-  );
 }
 
-/* The panel's padding is 20px (.scroll); a two-line status, such as "… belongs to another of your
-   lines …", takes 65px with its margins (.status), "Show move" 58px (.show-move), and a two-line
-   comment 71px (.comment). */
-.drill {
-  --panel-room: 214px; /* the padding, the status, "Show move" and the comment */
-  --panel-least: 143px; /* the padding, the status and "Show move" */
+/* On a drill: the panel's padding, 20px (.scroll); a status of two lines, 17px × 1.5, and its
+   margins, 14px (.status), as "… belongs to another of your lines …" takes; "Show move" and its
+   margin, 58px (.show-move); and a comment of two lines (.comment, as on the opening page). */
+.drill .panel {
+  --panel-room: calc(var(--text-px) * (20 + 2 * 17 * 1.5 + 14 + 58 + 2 * 14 * 1.6 + 26));
+  --panel-least: calc(var(--text-px) * (20 + 2 * 17 * 1.5 + 14 + 58));
 }
 
 .board-area {
@@ -592,9 +603,9 @@ cg-board square.check {
 
 /* Opening */
 
-/* Stockfish's lines, the comment and the scratch line, above the move list. The scratch line,
-   which scrolls itself, shrinks to a row to make room for the others; what still doesn't fit
-   scrolls in this box. */
+/* Stockfish's lines, the comment and the scratch line, above the move list. The comment and the
+   scratch line, which scroll themselves, shrink to a line and a row to make room for the others;
+   what still doesn't fit scrolls in this box. */
 .info {
   display: flex;
   flex: 0 1 auto;
@@ -610,8 +621,9 @@ cg-board square.check {
 }
 
 .comment {
-  flex-shrink: 0;
-  /* 3½ lines with the padding and border: the line cut through shows that the box scrolls */
+  /* 3½ lines with the padding and border: the line cut through shows that the box scrolls. Above
+     the move list it gives up room down to its first line, for the scratch line. */
+  min-height: calc(1lh + 18px);
   max-height: calc(3.5lh + 18px);
   margin: 0 0 8px;
   padding: 8px 12px;
@@ -684,18 +696,18 @@ cg-board square.check {
 
 /* A row for each line that Stockfish is set to show (--rows, set by opening.js), whether or not it
    has arrived. A row fits a line (1lh) with its padding and border, and a little to spare; the
-   panel's room counts it (.opening.engine). The column is as wide as the box, so that a long line
-   is cut short (.pv) rather than widening it. */
+   panel's room counts it (.opening.engine .panel). The column is as wide as the box, so that a
+   long line is cut short (.pv) rather than widening it. */
 .engine-lines {
   display: grid;
-  grid-template-rows: repeat(var(--rows), calc(1lh + var(--engine-row-padding)));
+  grid-template-rows: repeat(var(--rows), calc(1lh + 4px));
   grid-template-columns: minmax(0, 1fr);
   margin-bottom: 8px;
   border: 1px solid var(--line-soft);
   border-radius: 8px;
   background: var(--card);
-  font-size: var(--engine-font-size);
-  line-height: var(--engine-line-height);
+  font-size: 13px;
+  line-height: 1.4;
 }
 
 .engine-lines:empty {

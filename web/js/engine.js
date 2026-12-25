@@ -7,23 +7,21 @@ import * as store from './store.js';
 
 // The settings dialog (opening.js) changes these. Depth 20 takes a phone some seconds per position;
 // `lines` is how many of the best moves are shown; `memory` is the hash table's size in MB, which
-// Stockfish uses on top of about 50 MB of its own (README).
+// Stockfish uses on top of about 60 MB of its own (README).
 const DEFAULT_SETTINGS = { depth: 20, lines: 3, memory: 32 };
-// Read from storage when first needed after quit(), which leaving the opening page and saving new
-// settings call.
+// The settings saved, or else the defaults: read from storage when first needed, and again after
+// quit(), which ends the engine (as saving new settings does).
 let currentSettings = null;
-export const settings = () =>
-  (currentSettings ??= { ...DEFAULT_SETTINGS, ...store.engineSettings() });
+export const settings = () => (currentSettings ??= store.engineSettings() ?? DEFAULT_SETTINGS);
 
 let worker = null;
 let searching = false; // a `go` was sent and its `bestmove` hasn't arrived yet
-let waitingFen = null; // the position to search once the engine is free
+let pendingFen = null; // the position to search once the engine is free and the app in sight
 let searchedFen = null; // the position of the current (or last) search
 let cutShort = false; // a `stop` was sent to that search, so it ends before its depth
 let found = []; // the lines the search has found, best first
 const finished = new Map(); // position → the lines of its search to the end, for these settings
 let onUpdate = null; // the callback for the position on show
-let pausedFen = null; // the position to search once the app is back in sight
 let reportQueued = false;
 
 // Stockfish answers `isready` once it has loaded. One whose WebAssembly part fails to load says
@@ -47,17 +45,12 @@ export function analyse(fen, onLines) {
     return;
   }
   found = [];
+  pendingFen = fen;
   // Out of sight, the position waits for the app to be back. (A search still running then is
   // already being stopped: see the visibilitychange listener.)
-  if (document.hidden) {
-    pausedFen = fen;
-    waitingFen = null;
-    return;
-  }
+  if (document.hidden) return;
   if (!worker) start();
-  waitingFen = fen;
-  pausedFen = null;
-  // A running search is stopped first; its `bestmove` then starts the waiting one.
+  // A running search is stopped first; its `bestmove` then starts the pending one.
   if (searching) stopSearch();
   else search();
 }
@@ -65,8 +58,7 @@ export function analyse(fen, onLines) {
 // Stops searching, keeping the engine ready for the next position.
 export function stop() {
   onUpdate = null;
-  waitingFen = null;
-  pausedFen = null;
+  pendingFen = null;
   if (searching) stopSearch();
 }
 
@@ -80,19 +72,17 @@ export function quit() {
   searching = false;
   finished.clear();
   onUpdate = null;
-  waitingFen = null;
-  pausedFen = null;
+  pendingFen = null;
 }
 
 // A search stops while the app is out of sight, and its position is searched again when the app is
 // back. One that stop() is already ending is left to end.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && searching && onUpdate) {
-    pausedFen = waitingFen || searchedFen;
-    waitingFen = null;
+    pendingFen ??= searchedFen;
     stopSearch();
-  } else if (!document.hidden && pausedFen) {
-    analyse(pausedFen, onUpdate);
+  } else if (!document.hidden && pendingFen) {
+    analyse(pendingFen, onUpdate);
   }
 });
 
@@ -116,9 +106,9 @@ function fail() {
 }
 
 function search() {
-  if (!waitingFen) return;
-  searchedFen = waitingFen;
-  waitingFen = null;
+  if (!pendingFen || document.hidden) return;
+  searchedFen = pendingFen;
+  pendingFen = null;
   cutShort = false;
   searching = true;
   worker.postMessage(`position fen ${searchedFen}`);
@@ -129,7 +119,8 @@ function search() {
 // progress comes as `info` lines, of which only those with a score and a principal variation
 // (` pv `) are used, unless the score is only a lower or upper bound, to be searched again. Other
 // `info` lines report the move being searched, or a position without moves ("score mate 0").
-// Lines that arrive after a new position was asked for are left out.
+// Lines that arrive once another position is pending, or the search is stopped as the app goes out
+// of sight, are left out.
 function receive(line) {
   if (line === 'readyok') {
     clearTimeout(readyTimer);
@@ -142,7 +133,7 @@ function receive(line) {
     return;
   }
   const score = line.match(/^info .* score (cp|mate) (-?\d+)/);
-  if (waitingFen || !score || !line.includes(' pv ') || / (lower|upper)bound/.test(line)) return;
+  if (pendingFen || !score || !line.includes(' pv ') || / (lower|upper)bound/.test(line)) return;
   // Stockfish scores from the side to move; the app shows scores from White's side.
   const sign = searchedFen.split(' ')[1] === 'w' ? 1 : -1;
   const rank = Number(line.match(/ multipv (\d+)/)[1]);
