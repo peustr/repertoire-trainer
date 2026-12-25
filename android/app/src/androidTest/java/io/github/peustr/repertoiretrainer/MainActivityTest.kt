@@ -227,9 +227,11 @@ class MainActivityTest {
         val size = displayOverride("size")
         val density = displayOverride("density")
         try {
-            // A phone's screen, 411×914 in the page's pixels, whatever the emulator's own.
-            shell("wm size 1080x2400")
-            shell("wm density 420")
+            // A phone's screen, 411×914 in the page's pixels, whatever the emulator's own: 720×1600
+            // at density 280, as Android takes a size of at most three times the screen's longer
+            // side (on CI's 320×640 screen, 1080x2400 would become 1080x1920).
+            shell("wm size 720x1600")
+            shell("wm density 280")
             shell("settings put system font_scale 2.0") // restarts the activity
             waitFor("getComputedStyle(document.body).fontSize === '30px'") // the restarted page
             val comment = "The king pawn opening fights for the centre at once. ".repeat(6)
