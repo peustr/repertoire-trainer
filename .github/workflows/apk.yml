@@ -7,16 +7,20 @@ on:
   push:
     branches: [main]
 
+# Only the release job writes to the repository (see its permissions).
 permissions:
-  contents: write
-
-concurrency:
-  group: apk
-  cancel-in-progress: true
+  contents: read
 
 jobs:
   apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 30 # a run takes about 3 minutes
+    # A newer push cancels this job of an older run. (Not set for the whole workflow, as that would
+    # cancel the release job too.) A re-run waits instead: re-running an older run's failed jobs
+    # doesn't cancel a newer run's.
+    concurrency:
+      group: apk
+      cancel-in-progress: ${{ github.run_attempt == 1 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -80,10 +84,17 @@ jobs:
         with:
           name: apk
           path: android/app/build/outputs/apk/release/app-release.apk
+          # For the release job, also when it is re-run with a failed job: GitHub allows that for 30
+          # days after the run.
+          retention-days: 30
 
   # The activity's tests (android/app/src/androidTest), on an Android emulator.
   activity-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 30 # a run takes about 5 minutes
+    concurrency: # as the apk job's
+      group: activity-tests
+      cancel-in-progress: ${{ github.run_attempt == 1 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -101,7 +112,17 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: gradle
+
+      # Gradle's downloads, under a key of this job's own: with setup-java's cache, this job would
+      # share the apk job's key, which only the job that finishes first can save.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: >-
+            gradle-activity-tests-${{ hashFiles('android/**/*.gradle*',
+            'android/gradle/wrapper/gradle-wrapper.properties') }}
 
       # Lets the emulator use the runner's hardware virtualisation.
       - name: Enable KVM
@@ -111,17 +132,63 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run the activity's tests on an emulator
-        uses: reactivecircus/android-emulator-runner@v2
+      # The emulator's disk and a snapshot of it booted, so that a run finding them cached neither
+      # creates nor boots the emulator again (the emulator runner's README). Its system image is
+      # still downloaded on each run. The cache is made anew each month: the runner installs the
+      # newest emulator and system image, which may not load an older snapshot, and the emulator
+      # would then boot from the start on every run until the cache changed.
+      - name: Name the emulator's cache
+        id: emulator-cache-key
+        run: echo "key=emulator-37.0-google_apis-x86_64-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the emulator
+        id: emulator-cache
+        uses: actions/cache@v6
         with:
-          api-level: 35
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: ${{ steps.emulator-cache-key.outputs.key }}
+
+      # Pinned to the commit of v2.38.0, as it runs code on the runner. API 37.0 is the version the
+      # app targets (android/app/build.gradle.kts).
+      - name: Create the emulator and a snapshot of it booted
+        if: steps.emulator-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: '37.0'
           arch: x86_64
           target: google_apis
+          force-avd-creation: false
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Created the emulator and its snapshot."
+
+      # The tests start from the snapshot, and what they change isn't saved into it.
+      - name: Run the activity's tests on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: '37.0'
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: false
+          emulator-options: >-
+            -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -camera-back none
           script: cd android && ./gradlew --no-daemon connectedCheck
 
   release:
     needs: [apk, activity-tests]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # to replace the release
+    # Not cancelled by a newer push, as the other jobs are: cancelled between deleting "latest" and
+    # publishing the draft, it would leave no release until a later run released one.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -135,6 +202,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # Only main's newest commit is released: a re-run of an older run's failed jobs releases
+          # nothing, as Android won't install its older APK over a newer one.
+          newest=$(gh api "repos/$GH_REPO/commits/main" --jq .sha) # on its own, to fail on an error
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            echo "main has moved on from $GITHUB_SHA: its newest commit's run releases it."
+            exit 0
+          fi
           mv app-release.apk repertoire-trainer.apk
           gh release delete next --yes || true
           gh release create next repertoire-trainer.apk --draft --target "$GITHUB_SHA" \

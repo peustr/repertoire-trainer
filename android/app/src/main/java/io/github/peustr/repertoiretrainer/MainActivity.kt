@@ -28,10 +28,9 @@ import androidx.webkit.WebViewAssetLoader
 import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 
-// Hosts the web app, bundled as assets and served from
-// https://appassets.androidplatform.net/assets/ (ES modules, Web Workers and WebAssembly don't load
-// from file://). The page has two hooks for this activity: window.appBack() for the back button,
-// and window.appOpenFile() for a file picked across a restart.
+// Hosts the web app, bundled as assets and served from START_URL (ES modules, Web Workers and
+// WebAssembly don't load from file://). The page has two hooks for this activity: window.appBack()
+// for the back button, and window.appOpenFile() for a file picked across a restart.
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
 
@@ -76,9 +75,8 @@ class MainActivity : ComponentActivity() {
         web =
             WebView(this).apply {
                 // Transparent, so that the window's paper colour (themes.xml) shows until the page
-                // draws. With an opaque colour, the WebView shows #121212 (Chromium's background
-                // for a page in a dark colour scheme) for about 0.4 s on a cold start, before the
-                // page's first frame.
+                // draws. With its default background, the WebView shows black for up to about half
+                // a second on a cold start, before the page's first frame.
                 setBackgroundColor(Color.TRANSPARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
@@ -96,7 +94,9 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
 
         // Back closes a dialog or goes back a page inside the app; on the library, it leaves the
-        // app.
+        // app. The callback stays enabled because only the page knows, and tells asynchronously,
+        // whether it handled back. The cost is that Android's back-to-home preview doesn't play,
+        // even on the library; disabling the callback there would break back in its dialogs.
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity() {
             BundleCompat.getParcelable(it, PICKED_FILE, Uri::class.java)
         }
         if (pageState?.let { web.restoreState(it) } == null) {
-            web.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+            web.loadUrl(START_URL)
         }
     }
 
@@ -155,9 +155,10 @@ class MainActivity : ComponentActivity() {
     }
 
     // Hands a file picked across a restart to the page, once the page has loaded. It is read off
-    // the main thread. A file that can't be read, or that is larger than any PGN (a video picked
-    // by mistake, which could use up the app's memory), reaches the page as null, and the Add
-    // dialog says it couldn't be read. The file waits until the page answers that it has it: if
+    // the main thread. A file that can't be read reaches the page as null. Of a file larger than
+    // the page takes (a video picked by mistake, which could use up the app's memory), only one
+    // byte more than that is read: enough for the page to refuse it as it refuses a file chosen
+    // without a restart (library.js). The file waits until the page answers that it has it: if
     // the page goes first (its process ended, or Android restarted the app), the activity starts
     // again and the new page gets it. Opening the picker again drops it: the user chooses anew (see
     // onShowFileChooser).
@@ -165,7 +166,7 @@ class MainActivity : ComponentActivity() {
         val uri = fileForReloadedPage?.takeIf { pageLoaded && !sendingFile } ?: return
         sendingFile = true
         Thread {
-            val bytes = runCatching { readAtMost(uri, MAX_FILE_BYTES) }.getOrNull()
+            val bytes = runCatching { readAtMost(uri, MAX_FILE_BYTES + 1) }.getOrNull()
             val data = bytes?.let { JSONObject.quote(Base64.encodeToString(it, Base64.NO_WRAP)) }
             val name = JSONObject.quote(displayName(uri) ?: "PGN")
             runOnUiThread {
@@ -182,16 +183,15 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    // A file's bytes, or null if it can't be opened or has more than `limit`.
+    // A file's first `limit` bytes. It throws, or returns null, if the file can't be read.
     private fun readAtMost(uri: Uri, limit: Int): ByteArray? =
         contentResolver.openInputStream(uri)?.use { input ->
             val bytes = ByteArrayOutputStream()
             val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val read = input.read(buffer)
+            while (bytes.size() < limit) {
+                val read = input.read(buffer, 0, minOf(buffer.size, limit - bytes.size()))
                 if (read < 0) break
                 bytes.write(buffer, 0, read)
-                if (bytes.size() > limit) return null
             }
             bytes.toByteArray()
         }
@@ -204,6 +204,14 @@ class MainActivity : ComponentActivity() {
     }.getOrNull()
 
     private inner class PageClient : WebViewClient() {
+        private val assetLoader =
+            WebViewAssetLoader
+                .Builder()
+                .addPathHandler(
+                    ASSETS_PATH,
+                    WebViewAssetLoader.AssetsPathHandler(this@MainActivity)
+                ).build()
+
         override fun shouldInterceptRequest(
             view: WebView?,
             request: WebResourceRequest?
@@ -237,12 +245,6 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
-
-        private val assetLoader =
-            WebViewAssetLoader
-                .Builder()
-                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this@MainActivity))
-                .build()
     }
 
     private inner class FilePickerClient : WebChromeClient() {
@@ -262,7 +264,14 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val PAGE_STATE = "page"
         private const val PICKED_FILE = "file"
-        private const val MAX_FILE_BYTES = 10 * 1024 * 1024 // far more than any PGN of openings
+        private const val MAX_FILE_BYTES = 5 * 1024 * 1024 // the most the page takes (library.js)
+
+        // The page's address, on WebViewAssetLoader's own domain. The page's saved data
+        // (localStorage) belongs to its origin, so a change of domain would leave every user's
+        // openings behind.
+        private const val ASSETS_PATH = "/assets/"
+        private val START_URL =
+            "https://${WebViewAssetLoader.DEFAULT_DOMAIN}${ASSETS_PATH}index.html"
 
         private val INSET_TYPES =
             WindowInsetsCompat.Type.systemBars() or

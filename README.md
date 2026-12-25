@@ -13,6 +13,7 @@ app bundled in the APK. The same web app runs in a desktop browser for developme
 android/                         the Android shell
   app/src/main/java/.../MainActivity.kt
   app/src/main/AndroidManifest.xml, res/   manifest, icon, colours, theme
+  app/src/androidTest/.../MainActivityTest.kt   the activity's tests, on an emulator
   app/build.gradle.kts            app build: SDK levels, signing, Lint
   build.gradle.kts                plugins: Android, Kotlin, Spotless (ktlint)
 web/                             the web app, copied into the APK's assets
@@ -32,6 +33,7 @@ scripts/serve.js                 serves web/ for development and the integration
 tests/unit/                      unit tests, one file per module of web/js, and their helpers
 tests/integration/               integration tests, one per workflow, and their helpers
 tests/shared/board.js            reads the board's pieces and arrows, for both kinds of test
+tests/shared/page.js             makes the page look hidden or shown, for both kinds of test
 tests/fixtures/                  a PGN file to import
 vitest.config.js                 runs the unit tests
 playwright.config.js             runs the integration tests
@@ -50,7 +52,8 @@ Workers and WebAssembly don't load from `file://`. It also:
 - keeps the page clear of the system bars, the display cutout and the keyboard;
 - saves the WebView's history when Android restarts the app, so the page comes back where it was;
 - reads a file picked across a restart, or after the page's process ended, off the main thread,
-  refusing one larger than 10 MB;
+  and hands the page at most 5 MB and one byte of it, so that the page refuses a larger file as it
+  does any other (`library.js`);
 - pauses the WebView while the app is out of sight, and destroys it when the activity ends;
 - starts a new page if Android ends the page's process (to free memory) or it crashes: at once and
   on the library if the app was on screen; once the app is back, and where the page was, if it
@@ -73,15 +76,17 @@ names (`chessground`, `chessops/…`) to `web/vendor/` with an import map.
 
 `app.js` shows a page for the address: `#/` is the library, `#/opening/<id>` an opening and
 `#/drill/<id>` its drill (`pageAddress()` and `addressedPage()` in `ui.js` write and read them).
-Each page renders into `#app` and returns a function that frees what it holds (the board's
-listeners, Stockfish, timers); the router calls it before the next page. A page keeps its progress
-(the position, a drill's line) in its history entry with `savePageState()`.
+Any other address is replaced with the library's. Each page renders into `#app` and returns a
+function that frees what it holds (the board's listeners, Stockfish, timers); the router calls it
+before the next page. A page keeps its progress (the position, a drill's line) in its history
+entry with `savePageState()`.
 
 `chess.js` reads a PGN in English notation, as Lichess, chess.com and ChessBase export it, with
 chessops, and merges all its games into one move tree; the comment above `newNode()` describes a
 node. A line is a path from the start to a leaf. Illegal moves, and games that start from another
 position, are left out and reported. Comments keep their text, without commands such as Lichess's
-arrows and clock times, and the move list shows the annotation symbols of Lichess's study editor.
+arrows and clock times, each comment on a line of its own, and the move list shows the
+annotation symbols of Lichess's study editor.
 
 ### Stored data
 
@@ -89,9 +94,16 @@ Everything is in the WebView's localStorage, under three kinds of key (`store.js
 
 - `openings`: the library, as a list of
   `{ id, name, colour, lineCount, illegalMoveCount, skippedGameCount }`. The counts summarise each
-  PGN, so the library shows them without reading any PGN.
+  PGN, so the library shows them without reading any PGN. They are worked out when an opening is
+  added, so a change to how PGNs are read changes them only for openings added after it.
 - `pgn:<id>`: an opening's PGN, as it was added. It is read only when the opening is opened.
 - `engine`: Stockfish's settings, `{ depth, lines, memory }`, once they have been changed.
+
+The data belongs to the page's origin, `https://appassets.androidplatform.net` (`MainActivity.kt`):
+a change of domain would leave every user's openings behind.
+
+The WebView keeps about 5 million characters there, so PGNs of about 5 MB in all fill it; the Add
+dialog then says there is not enough storage space left.
 
 ### Stockfish
 
@@ -103,13 +115,18 @@ The worker starts with the first position Stockfish analyses while the app is in
 ended, freeing its memory, when Stockfish is switched off, when the opening page is left and when
 its settings are saved with a change. While it runs, a position searched to the end isn't searched
 again: going back to it shows its lines at once. A search stops while the app is out of sight, and
-goes on when it's back. The settings dialog (the sliders icon next to the switch) sets:
+its position is searched again when the app is back. The settings dialog (the sliders icon next to
+the switch) sets:
 
 | Setting | Default | Choices         | What it does                                              |
 | ------- | ------- | --------------- | --------------------------------------------------------- |
 | Depth   | 20      | 12 to 30        | how deep each position is searched; deeper takes longer   |
 | Lines   | 3       | 1 to 5          | how many of the best moves are shown                      |
 | Memory  | 32 MB   | 16 MB to 256 MB | Stockfish's hash table; more helps deep searches a little |
+
+Stockfish uses about 50 MB besides its table. On the emulator (Android's WebView, API 37), the
+page's process grew by about 65 MB when Stockfish started with a table of 16 MB, 81 MB with 32 MB,
+113 MB with 64 MB and 176 MB with 128 MB.
 
 ## Developing
 
@@ -158,8 +175,11 @@ in headless Chromium, the browser engine of Android's WebView.
   changing Stockfish's settings and training. A test also fails when the page logs an error. A new
   workflow gets a new integration test.
 - **Activity tests** (`android/app/src/androidTest/`, with AndroidX Test) run on an Android
-  emulator and check what `MainActivity.kt` itself does: the back button, a restart, and a new page
-  when the page's process ends, on screen or out of sight.
+  emulator and check what `MainActivity.kt` itself does: the back button, a restart, changes of
+  screen size and theme, pausing the page out of sight, the system bars, a file picked across a
+  restart, and a new page when the page's process ends, on screen or out of sight. One checks the
+  opening page and the library at Android's largest font size, which scales the text in a way that
+  a desktop browser doesn't (`style.css`).
 
 The tests load the libraries from `web/vendor/`, so run `npm run vendor` first.
 
@@ -175,7 +195,8 @@ cd android
 ```
 
 The activity tests install a debug build, which can't install over a release build signed with the
-release key: uninstall that from the emulator first. They clear the app's openings.
+release key: uninstall that from the emulator first. They clear the app's openings, and change the
+font size, screen size and dark mode for a moment, putting them back afterwards.
 
 While a user action runs in a unit test (a click, a tap, filling a field), Vitest moves fake timers
 on by 50 ms every 50 ms. A test that checks how long a pause lasts must therefore start the pause
@@ -184,8 +205,9 @@ without one, as the drill's tests explain.
 ### Building an APK on your machine
 
 CI builds the APK that you install; a local build is for testing on a phone or an emulator. Run
-`npm run vendor` first: the APK takes its files from `web/`. The release build is signed with the
-key named by four environment variables (in PowerShell here):
+`npm run vendor` first: the APK takes its files from `web/`. Gradle needs the JDK and the Android
+SDK, and the release build is signed with the key that the last four variables name (in PowerShell
+here):
 
 ```powershell
 $env:JAVA_HOME = "<path to JDK 21>"
@@ -200,7 +222,9 @@ cd android
 
 The APK is `android/app/build/outputs/apk/release/app-release.apk`. Its version number comes from
 `GITHUB_RUN_NUMBER` (1 when it isn't set), and Android won't install an APK over one with a higher
-number: set `GITHUB_RUN_NUMBER` above CI's latest run to install over a CI build.
+number: set `GITHUB_RUN_NUMBER` above CI's latest run to install over a CI build. GitHub counts the
+runs of each workflow file, so renaming or replacing `apk.yml` starts the count at 1 again: the APKs
+it builds then won't install over the earlier ones.
 
 ## Releases
 
@@ -208,6 +232,9 @@ Every push to `main` runs `.github/workflows/apk.yml`: it lints the code, runs t
 the release APK and puts it in the GitHub release tagged `latest`, as `repertoire-trainer.apk`.
 Install it from the release page on the phone; each new APK installs over the last one and keeps
 the openings.
+
+A run that failed, for example on a flaky emulator, can be re-run from its page with "Re-run failed
+jobs" for 30 days. It releases its APK only if its commit is still the newest on `main`.
 
 That works only while every APK is signed with the same key. The keystore and its passwords are in
 three Actions secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD`) and must never be

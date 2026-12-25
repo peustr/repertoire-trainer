@@ -28,8 +28,22 @@ export const OPENING_ID = 'op1';
 
 // An opening as store.js lists it, with the move tree of its PGN.
 export const openingOf = (pgn, colour = 'white') => [
-  { id: OPENING_ID, name: 'Test opening', colour },
+  { id: OPENING_ID, name: 'Italian', colour },
   parseRepertoire(pgn),
 ];
+
+// Gives the window a size for the rest of the test.
+export async function setWindowSize(width, height) {
+  await page.viewport(width, height);
+  onTestFinished(() => page.viewport(390, 844)); // the size vitest.config.js sets
+}
+
+// Doubles the text of the elements `selector` matches, as Android's largest font size does. (On
+// Android the page's em lengths stay as they are: MainActivityTest checks the page there.)
+export const doubleText = (selector, size) => {
+  const style = document.head.appendChild(document.createElement('style'));
+  style.textContent = `${selector} { font-size: ${2 * size}px !important }`;
+  onTestFinished(() => style.remove());
+};
 
 export const button = name => page.getByRole('button', { name, exact: true });

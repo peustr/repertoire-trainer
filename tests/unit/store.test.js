@@ -34,11 +34,10 @@ describe('openings', () => {
   });
 
   test('keeps the openings in the order they were added', () => {
-    vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(2000);
-    store.addOpening(ITALIAN, ITALIAN_PGN);
     store.addOpening(SICILIAN, SICILIAN_PGN);
+    store.addOpening(ITALIAN, ITALIAN_PGN);
 
-    expect(store.openings().map(opening => opening.name)).toEqual(['Italian', 'Sicilian']);
+    expect(store.openings().map(opening => opening.name)).toEqual(['Sicilian', 'Italian']);
   });
 
   test('gives two openings added in the same millisecond ids of their own', () => {
@@ -72,7 +71,6 @@ describe('openings', () => {
   });
 
   test('renames an opening, leaving the others as they were', () => {
-    vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(2000);
     store.addOpening(ITALIAN, ITALIAN_PGN);
     store.addOpening(SICILIAN, SICILIAN_PGN);
     const [italian, sicilian] = store.openings();
@@ -83,7 +81,6 @@ describe('openings', () => {
   });
 
   test('deletes an opening and its PGN, leaving the others as they were', () => {
-    vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(2000);
     store.addOpening(ITALIAN, ITALIAN_PGN);
     store.addOpening(SICILIAN, SICILIAN_PGN);
     const [italian, sicilian] = store.openings();

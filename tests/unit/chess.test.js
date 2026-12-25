@@ -39,21 +39,21 @@ describe('parseRepertoire', () => {
     expect(nextMoves(nodeAt(tree, 'e4 e6'))).toEqual(['d4']);
   });
 
-  test('joins the comments before the first move of every game, each once', () => {
+  test('joins the comments before the first move of every game, each once on a line', () => {
     // As in a Lichess study, where each chapter opens with its introduction.
     const tree = parseRepertoire(
       pgnOf('1. e4 *', '{Chapter one} 1. d4 *', '{Chapter two} 1. c4 *', '{Chapter one} 1. Nf3 *'),
     );
 
-    expect(tree.comment).toBe('Chapter one Chapter two');
+    expect(tree.comment).toBe('Chapter one\nChapter two');
   });
 
-  test("joins a move's comments: those of every game, and one that opens a variation", () => {
+  test("joins a move's comments, each game's on a line, and one that opens a variation", () => {
     const tree = parseRepertoire(
       pgnOf('1. e4 {Best by test} e5 *', '1. e4 {Popular} *', '1. c4 ({Or} 1. d4) *'),
     );
 
-    expect(nodeAt(tree, 'e4').comment).toBe('Best by test Popular');
+    expect(nodeAt(tree, 'e4').comment).toBe('Best by test\nPopular');
     expect(nodeAt(tree, 'd4').comment).toBe('Or');
   });
 
@@ -80,14 +80,14 @@ describe('parseRepertoire', () => {
       ),
     );
 
-    expect(tree.comment).toBe('Intro. More.');
-    expect(nodeAt(tree, 'e4').comment).toBe('Best by test. Fischer agreed.');
+    expect(tree.comment).toBe('Intro.\nMore.');
+    expect(nodeAt(tree, 'e4').comment).toBe('Best by test.\nFischer agreed.');
   });
 
   test('keeps two different comments even when one is part of the other', () => {
     const tree = parseRepertoire(pgnOf('1. e4 {The main line} *', '1. e4 {main} *'));
 
-    expect(nodeAt(tree, 'e4').comment).toBe('The main line main');
+    expect(nodeAt(tree, 'e4').comment).toBe('The main line\nmain');
   });
 
   test('leaves commands such as arrows, evaluations and clock times out of comments', () => {
@@ -102,6 +102,20 @@ describe('parseRepertoire', () => {
     expect(nodeAt(tree, 'e4 e5').comment).toBe('');
   });
 
+  test('gives each line the introductions of the games whose moves it goes through', () => {
+    const introductionOf = (pgn, moves) => nodeAt(parseRepertoire(pgn), moves).introduction;
+
+    // As in a Lichess study whose first chapter sets out the moves the later ones go on from.
+    const study = pgnOf('{Overview} 1. e4 e5 2. Nf3 *', '{Main line} 1. e4 e5 2. Nf3 Nc6 *');
+    expect(introductionOf(study, 'e4 e5 Nf3 Nc6')).toBe('Overview\nMain line');
+    // A game stops before an illegal move (2. Ke3), so its moves end at 1... e5.
+    const cutShort = pgnOf('{Cut short} 1. e4 e5 2. Ke3 *', '{Goes on} 1. e4 e5 2. Nf3 *');
+    expect(introductionOf(cutShort, 'e4 e5 Nf3')).toBe('Cut short\nGoes on');
+    // A game without moves, such as a study's introduction chapter, is in no line.
+    const chapters = pgnOf('{About this study} *', '{First chapter} 1. e4 *');
+    expect(introductionOf(chapters, 'e4')).toBe('First chapter');
+  });
+
   test('shows annotation glyphs written as symbols or numbers once each, not unknown ones', () => {
     // $146 (a novelty) and $22 (zugzwang) are among Lichess's glyphs; $200 has no symbol.
     const tree = parseRepertoire(
@@ -111,19 +125,34 @@ describe('parseRepertoire', () => {
     expect(nodeAt(tree, 'e4').glyphs).toEqual(['!']);
     expect(nodeAt(tree, 'e4 e5').glyphs).toEqual(['?!']);
     expect(nodeAt(tree, 'e4 e5 Nf3').glyphs).toEqual(['⩲']);
-    expect(nodeAt(tree, 'e4 e5 Nf3 Nc6').glyphs).toEqual(['N', '⨀']);
+    expect(nodeAt(tree, 'e4 e5 Nf3 Nc6').glyphs).toEqual(['⨀', 'N']);
     expect(nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4').glyphs).toEqual([]);
+  });
+
+  test("orders a move's glyphs as Lichess does: its rating, the position's, observations", () => {
+    const tree = parseRepertoire(pgnOf('1. e4 $146 $14 e5 *', '1. e4 $1 e5 $146 $32 *'));
+
+    expect(nodeAt(tree, 'e4').glyphs).toEqual(['!', '⩲', 'N']);
+    expect(nodeAt(tree, 'e4 e5').glyphs).toEqual(['N', '↑↑']); // observations as written
   });
 
   test("shows each glyph of Lichess's study editor as its symbol", () => {
     const codes = [1, 2, 3, 4, 5, 6, 7, 10, 13, 14, 15, 16, 17, 18, 19, 22, 32, 36, 40, 44, 132];
-    const tree = parseRepertoire(
-      `1. e4 ${[...codes, 138, 140, 146].map(c => '$' + c).join(' ')} *`,
+    const symbols = [...codes, 138, 140, 146].map(
+      code => nodeAt(parseRepertoire(`1. e4 $${code} *`), 'e4').glyphs[0],
     );
 
-    expect(nodeAt(tree, 'e4').glyphs.join(' ')).toBe(
-      '! ? !! ?? !? ?! □ = ∞ ⩲ ⩱ ± ∓ +− −+ ⨀ ↑↑ ↑ → =∞ ⇆ ⊕ ∆ N',
+    expect(symbols.join(' ')).toBe('! ? !! ?? !? ?! □ = ∞ ⩲ ⩱ ± ∓ +− −+ ⨀ ↑↑ ↑ → =∞ ⇆ ⊕ ∆ N');
+  });
+
+  test("keeps the first game's move and position assessments of a move", () => {
+    // The second game rates 2. Nf3 differently; its novelty ($146) is an observation, kept too.
+    // Zugzwang ($22) rates the move, as in Lichess's study editor.
+    const tree = parseRepertoire(
+      pgnOf('1. e4 e5 2. Nf3 $1 $14 *', '1. e4 e5 2. Nf3 $2 $16 $146 *', '1. e4 e5 2. Nf3 $22 *'),
     );
+
+    expect(nodeAt(tree, 'e4 e5 Nf3').glyphs).toEqual(['!', '⩲', 'N']);
   });
 
   test("reads castling written with letters or zeros as one move, recorded as the king's", () => {
@@ -133,6 +162,15 @@ describe('parseRepertoire', () => {
     const castled = nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4 Bc5 O-O');
     expect(castled.move).toEqual(['e1', 'g1']);
     expect(nextMoves(castled)).toEqual(['Nf6']);
+  });
+
+  test("records queenside castling as the king's move to the c-file", () => {
+    const tree = parseRepertoire('1. d4 d5 2. Nc3 Nc6 3. Bf4 Bf5 4. Qd2 Qd7 5. O-O-O O-O-O *');
+
+    const white = nodeAt(tree, 'd4 d5 Nc3 Nc6 Bf4 Bf5 Qd2 Qd7 O-O-O');
+    expect(white.move).toEqual(['e1', 'c1']);
+    expect(nextMoves(white)).toEqual(['O-O-O']);
+    expect(white.children[0].move).toEqual(['e8', 'c8']);
   });
 
   test('reads an en passant capture and a promotion to a knight', () => {
@@ -166,10 +204,23 @@ describe('parseRepertoire', () => {
     expect(nextMoves(nodeAt(tree, 'd4'))).toEqual([]);
   });
 
-  test('reports an illegal move that several games play once', () => {
-    const tree = parseRepertoire(pgnOf('1. e4 e5 2. Ke3 *', '1. e4 e5 2. Ke3 Nc6 *'));
+  test('reports an illegal move that several games play once, even after other move orders', () => {
+    const tree = parseRepertoire(
+      pgnOf(
+        '1. e4 e5 2. Ke3 *',
+        '1. e4 e5 2. Ke3 Nc6 *',
+        '1. Nf3 d5 2. d4 Nf6 3. Ke3 *',
+        '1. d4 d5 2. Nf3 Nf6 3. Ke3 *', // the same position, with another count of quiet moves
+      ),
+    );
 
-    expect(tree.illegalMoves).toEqual(['2. Ke3']);
+    expect(tree.illegalMoves).toEqual(['2. Ke3', '3. Ke3']);
+  });
+
+  test('reports each of two illegal moves that read the same, in different positions', () => {
+    const tree = parseRepertoire(pgnOf('1. e4 e5 2. Ke3 *', '1. d4 d5 2. Ke3 *', '1. c4 -- *'));
+
+    expect(tree.illegalMoves).toEqual(['2. Ke3', '2. Ke3', '1... --']);
   });
 
   test('leaves out and counts games that start from another position', () => {
@@ -185,10 +236,41 @@ describe('parseRepertoire', () => {
     expect(nextMoves(tree)).toEqual(['c4']);
   });
 
-  test('reads a PGN with Windows line endings', () => {
-    const tree = parseRepertoire('1. e4 e5\r\n2. Nf3 *\r\n');
+  test('reads a game as chess.com exports it: full headers, a clock time after every move', () => {
+    const tree = parseRepertoire(
+      [
+        '[Event "Live Chess"]',
+        '[Site "Chess.com"]',
+        '[Date "2026.12.01"]',
+        '[White "white"]',
+        '[Black "black"]',
+        '[Result "1-0"]',
+        '[ECO "C50"]',
+        '[TimeControl "600"]',
+        '',
+        '1. e4 {[%clk 0:09:58.5]} 1... e5 {[%clk 0:09:57.1]} 2. Nf3 {[%clk 0:09:55]} 2... Nc6',
+        '{[%clk 0:09:54.2]} 3. Bc4 {[%clk 0:09:50]} 1-0',
+        '',
+      ].join('\n'),
+    );
 
-    expect(lines(tree).map(movesOf)).toEqual(['e4 e5 Nf3']);
+    expect(lines(tree).map(movesOf)).toEqual(['e4 e5 Nf3 Nc6 Bc4']);
+    expect(lines(tree)[0].map(node => node.comment)).toEqual(['', '', '', '', '']);
+  });
+
+  test('reads games as ChessBase exports them: CRLF, no space after move numbers', () => {
+    // Two games, each wrapping the same comment at another place.
+    const game = (white, comment, reply) =>
+      `[Event "Repertoire"]\r\n[White "${white}"]\r\n[Result "*"]\r\n\r\n` +
+      `1.e4 e5 2.Nf3 Nc6 3.Bc4 {${comment}} 3...${reply} *\r\n`;
+    const tree = parseRepertoire(
+      game('Giuoco Piano', 'The bishop\r\naims at f7.', 'Bc5') +
+        '\r\n' +
+        game('Two Knights', 'The bishop aims\r\nat f7.', 'Nf6'),
+    );
+
+    expect(lines(tree).map(movesOf)).toEqual(['e4 e5 Nf3 Nc6 Bc4 Bc5', 'e4 e5 Nf3 Nc6 Bc4 Nf6']);
+    expect(nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4').comment).toBe('The bishop aims at f7.');
   });
 
   test('finds no moves, and reports nothing, in text that is not PGN', () => {

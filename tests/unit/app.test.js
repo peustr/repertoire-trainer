@@ -51,22 +51,32 @@ test('shows the page in the address: the library, an opening or its drill', () =
   expect(shownPage()).toBe('drill');
   expect(heading()).toBe('Line 1 of 2');
 
-  go('#/settings');
+  go('#/');
   expect(shownPage()).toBe('library');
   expect(heading()).toBe('♞Openings');
-
-  // A name that every JavaScript object has, but no page.
-  go(`#/constructor/${id}`);
-  expect(shownPage()).toBe('library');
-  go(`#/opening/${id}`);
-  expect(shownPage()).toBe('opening');
 });
 
-test('goes to the library from the address of a deleted opening', () => {
-  go('#/opening/deleted');
+test("replaces an address that names no page and opening with the library's", async () => {
+  const id = addItalian();
+  history.pushState(null, '', '#/'); // so that the history has no entries after this one
+  const entries = history.length;
+  // A deleted opening, no such page, a name that every JavaScript object has, and a page's name
+  // in other letters.
+  for (const address of [
+    '#/opening/deleted',
+    '#/settings',
+    `#/constructor/${id}`,
+    `#/OPENING/${id}`,
+  ]) {
+    go(address);
+    // The address is replaced at once and the change announced later, which the test waits for,
+    // so that the next address isn't replaced too.
+    await new Promise(resolve => addEventListener('hashchange', resolve, { once: true }));
 
-  expect(location.hash).toBe('#/');
-  expect(shownPage()).toBe('library');
+    expect(location.hash).toBe('#/');
+    expect(shownPage()).toBe('library');
+    expect(history.length).toBe(entries); // Back doesn't lead to the dead address
+  }
 });
 
 test('lays the app out in Inter, from the vendored font file', async () => {
@@ -134,6 +144,11 @@ test('the back button closes a dialog, goes back a page, and leaves the app last
   go('#/'); // the library, listing it
   await page.getByText('Italian').click();
   expect(shownPage()).toBe('opening');
+  // Back works the same with Stockfish on. It is switched on here, unless opening.js remembers it
+  // on from another test.
+  const stockfishSwitch = page.getByRole('checkbox', { name: 'Stockfish' });
+  if (!stockfishSwitch.element().checked) await stockfishSwitch.click();
+  await expect.element(stockfishSwitch).toBeChecked();
 
   await button('Stockfish settings').click();
   expect(window.appBack()).toBe(true);
@@ -149,13 +164,23 @@ test('the back button closes a dialog, goes back a page, and leaves the app last
   expect(window.appBack()).toBe(false);
 });
 
-test('the back button leaves an opening with Stockfish on, ending Stockfish', async () => {
+test("the header's Back goes to a page's parent, even on a page opened by address", async () => {
   const id = addItalian();
-  go(`#/opening/${id}`, { engine: true }); // on, whichever test ran before
-  expect(stockfish.worker.terminated).toBe(false);
+  history.pushState(null, '', '#/'); // an entry before the drill's, which Back mustn't go to
+  go(`#/drill/${id}`);
 
-  expect(window.appBack()).toBe(true);
+  await button('Back').click();
 
-  await expect.poll(shownPage).toBe('library');
-  expect(stockfish.worker.terminated).toBe(true);
+  await expect.poll(shownPage).toBe('opening');
+});
+
+test('gives each button a 48px touch target, and the board the width of a phone', async () => {
+  const id = addItalian();
+  go(`#/opening/${id}`, { engine: false });
+
+  for (const el of app.querySelectorAll('button')) {
+    const { width, height } = el.getBoundingClientRect();
+    expect(Math.min(width, height), el.textContent || el.ariaLabel).toBeGreaterThanOrEqual(48);
+  }
+  expect(app.querySelector('.board').getBoundingClientRect().width).toBe(innerWidth);
 });

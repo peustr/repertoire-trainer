@@ -31,7 +31,7 @@ import {
 let engineOn = false;
 const lastShown = new Map();
 
-const SHOWN_PV_MOVES = 10; // of each Stockfish line
+const SHOWN_PV_MOVES = 10; // of each Stockfish line, counting each side's move (plies)
 
 export function renderOpening(root, opening, tree) {
   // `line` is the line on show, from the start position to its end; a scratch line (moves that
@@ -113,11 +113,15 @@ export function renderOpening(root, opening, tree) {
   root.append(
     pageHeader(
       h('h1', {}, opening.name),
-      h('label.switch', {}, 'Stockfish', engineToggle),
       h(
-        'button.icon-button',
-        { 'aria-label': 'Stockfish settings', onclick: openEngineSettings },
-        icon('settings'),
+        'div.header-controls', // which move to a second row together (style.css)
+        {},
+        h('label.switch', {}, 'Stockfish', engineToggle),
+        h(
+          'button.icon-button',
+          { 'aria-label': 'Stockfish settings', onclick: openEngineSettings },
+          icon('settings'),
+        ),
       ),
     ),
     h('div.board-area', {}, boardEl, evalBar),
@@ -236,6 +240,7 @@ export function renderOpening(root, opening, tree) {
     engine.analyse(node.fen, found => {
       if (!found) {
         engineLines.replaceChildren(h('p.muted', {}, 'Stockfish could not start.'));
+        evalBar.hidden = true; // rather than show the last position's score
         return;
       }
       evalFill.style.width = whiteShare(found[0]) + '%';
@@ -262,13 +267,13 @@ export function renderOpening(root, opening, tree) {
       );
       return h('label.field', {}, h('span.caption', {}, label), h('select', { name }, options));
     };
-    const error = h('p.error');
+    const errorBox = h('p.error');
     const dialog = openDialog(
       h('h2', {}, 'Stockfish settings'),
       choice('Depth', 'depth', [12, 14, 16, 18, 20, 22, 24, 26, 28, 30]),
       choice('Lines', 'lines', [1, 2, 3, 4, 5]),
       choice('Memory', 'memory', [16, 32, 64, 128, 256], ' MB'),
-      error,
+      errorBox,
       h(
         'div.actions',
         {},
@@ -286,7 +291,7 @@ export function renderOpening(root, opening, tree) {
       };
       if (Object.keys(settings).every(name => settings[name] === current[name])) return;
       const message = 'There is not enough storage space left to save these settings.';
-      if (!trySaving(() => store.saveEngineSettings(settings), error, message)) {
+      if (!trySaving(() => store.saveEngineSettings(settings), errorBox, message)) {
         event.preventDefault();
         return;
       }
@@ -322,9 +327,11 @@ function score(engineLine) {
 }
 
 // How much of the eval bar is White's: White's winning chances by Lichess's formula, which maps
-// centipawns to a share from 0 to 100 (lichess-org/lila, ui/lib/src/ceval/winningChances.ts).
+// centipawns, taken as at most 1000 either way, to a share from 0 to 100 (lichess-org/lila,
+// ui/lib/src/ceval/winningChances.ts).
 const WINNING_CHANCES_SLOPE = 0.00368208;
 function whiteShare(engineLine) {
   if (engineLine.mate !== undefined) return engineLine.mate > 0 ? 100 : 0;
-  return 50 + 50 * (2 / (1 + Math.exp(-WINNING_CHANCES_SLOPE * engineLine.cp)) - 1);
+  const cp = Math.max(-1000, Math.min(1000, engineLine.cp));
+  return 50 + 50 * (2 / (1 + Math.exp(-WINNING_CHANCES_SLOPE * cp)) - 1);
 }

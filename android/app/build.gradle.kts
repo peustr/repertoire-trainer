@@ -10,7 +10,8 @@ android {
         applicationId = "io.github.peustr.repertoiretrainer"
         minSdk = 26
         targetSdk = 37
-        // Each CI run is a newer version, so an update installs over the previous APK.
+        // Each CI run is a newer version, so an update installs over the previous APK. (GitHub
+        // counts the runs of each workflow file: a renamed or new apk.yml starts again at 1.)
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
         versionName = "1.$versionCode"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

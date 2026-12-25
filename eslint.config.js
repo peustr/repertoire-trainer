@@ -4,6 +4,8 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
+  // ESLint doesn't read .gitignore: these hold copies of the libraries (a local Gradle build copies
+  // web/ into android/app/build) and the coverage report's own scripts.
   { ignores: ['web/vendor/', 'android/', 'coverage/'] },
   js.configs.recommended,
   {

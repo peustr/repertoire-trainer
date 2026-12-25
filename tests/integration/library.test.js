@@ -17,6 +17,14 @@ test('adds an opening from a PGN file', async ({ page }) => {
   await button(page, 'Choose PGN file').click();
   await (await fileChooser).setFiles(ITALIAN_FILE);
   await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Italian Game');
+  // Choosing the same file again, after changing its PGN, reads it again.
+  const pgn = page.getByPlaceholder('…or paste PGN here');
+  const fromFile = await pgn.inputValue();
+  await pgn.fill('1. d4 *');
+  const sameFileChooser = page.waitForEvent('filechooser');
+  await button(page, 'Choose PGN file').click();
+  await (await sameFileChooser).setFiles(ITALIAN_FILE);
+  await expect(pgn).toHaveValue(fromFile);
   await button(page, 'Add').click();
 
   // The two games make one opening, with the lines of both, kept when the app starts again.
@@ -39,7 +47,8 @@ test('adds an opening from pasted PGN', async ({ page }) => {
   await page.getByRole('radio', { name: 'Black' }).check();
   await button(page, 'Add').click();
 
-  await expect(card(page, 'Sicilian')).toContainText('Black · 2 lines1 illegal move');
+  await expect(card(page, 'Sicilian').locator('.meta')).toContainText('Black · 2 lines');
+  await expect(card(page, 'Sicilian').locator('.warning')).toHaveText('1 illegal move');
 });
 
 test('renames an opening', async ({ page }) => {

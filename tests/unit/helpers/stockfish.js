@@ -1,6 +1,7 @@
 // A stand-in for Stockfish's Web Worker (engine.js): it records the commands the app sends, and a
 // test answers with lines of Stockfish's output, in the UCI protocol.
 import { onTestFinished, vi } from 'vitest';
+import { setPageHidden as setHidden } from '../../shared/page.js';
 
 export function fakeStockfish() {
   const workers = [];
@@ -44,9 +45,8 @@ export const info = (depth, { multipv = 1, cp, mate, bound = '', pv }) =>
   `score ${mate === undefined ? `cp ${cp}` : `mate ${mate}`}${bound && ` ${bound}`} ` +
   `nodes 52000 nps 400000 hashfull 0 time 130 pv ${pv}`;
 
-// Makes the page look hidden or shown, as when the user leaves the app and comes back.
+// Makes the page look hidden or shown (tests/shared/page.js), until the test ends.
 export function setPageHidden(hidden) {
-  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  setHidden(hidden);
   onTestFinished(() => delete document.hidden);
-  document.dispatchEvent(new Event('visibilitychange'));
 }

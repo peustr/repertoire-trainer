@@ -48,14 +48,14 @@ export function openDialog(...children) {
   return dialog;
 }
 
-// Saves a change, or shows in `error` why it couldn't be saved: `fullMessage` for a full storage,
-// the one expected reason. Returns whether it was saved.
-export function trySaving(save, error, fullMessage) {
+// Saves a change, or shows in `messageBox` why it couldn't be saved: `fullMessage` for a full
+// storage, the one expected reason. Returns whether it was saved.
+export function trySaving(save, messageBox, fullMessage) {
   try {
     save();
     return true;
   } catch (e) {
-    error.textContent =
+    messageBox.textContent =
       e.name === 'QuotaExceededError' ? fullMessage : `Could not save: ${e.message}`;
     return false;
   }
@@ -135,6 +135,8 @@ export function makeBoard(el, orientation, onMove) {
     premovable: { enabled: false },
     drawable: { enabled: false },
   });
+  // The class of a flash (see flash) stays only while it shows.
+  el.addEventListener('animationend', () => el.classList.remove('wrong'));
   let shownFen = null;
   return {
     // Puts a tree node's position on the board. If `movable`, the side to move can play; `arrow`

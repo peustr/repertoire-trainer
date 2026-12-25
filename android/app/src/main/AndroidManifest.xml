@@ -10,12 +10,14 @@
         android:theme="@style/AppTheme">
         <!-- Portrait, as the app is made for phones. Android 16 ignores this on large screens,
              where the page stays a phone-wide column in the middle, so Lint's warnings about it
-             are turned off. The activity handles size, display size and theme changes itself: the
-             page lays itself out again, without restarting. adjustResize makes Android report the
-             keyboard's height, which the activity keeps the page clear of (MainActivity.kt). -->
+             are turned off. The activity handles changes of size, display size and theme, and a
+             keyboard plugged in or out (keyboard, and navigation, which some phones change with
+             it) or opened or closed (keyboardHidden), itself: the page lays itself out again,
+             without restarting. adjustResize makes Android report the keyboard's height, which
+             the activity keeps the page clear of (MainActivity.kt). -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode"
             android:exported="true"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize"

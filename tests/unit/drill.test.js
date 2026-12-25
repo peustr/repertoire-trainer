@@ -6,8 +6,14 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { renderDrill } from '../../web/js/drill.js';
 import { expectArrows, expectPosition, isFlipped, playMove } from './helpers/board.js';
-import { pageState } from '../../web/js/ui.js';
-import { button, OPENING_ID, openingOf, showPage } from './helpers/pages.js';
+import {
+  button,
+  doubleText,
+  OPENING_ID,
+  openingOf,
+  setWindowSize,
+  showPage,
+} from './helpers/pages.js';
 import { nodeAt, pgnOf } from './helpers/tree.js';
 
 const OPPONENT_DELAY_MS = 600;
@@ -122,29 +128,20 @@ describe('running the lines', () => {
       waitFor(OPPONENT_DELAY_MS + NEXT_LINE_DELAY_MS);
     }
 
-    expect(lineStarts).toEqual(['King pawn', 'King pawn', 'Queen pawn Also queen pawn']);
+    expect(lineStarts).toEqual(['King pawn', 'King pawn', 'Queen pawn\nAlso queen pawn']);
   });
 
-  test('counts a game whose moves the line goes on from, even one cut short', () => {
-    const lineStart = pgn => {
-      const { leave } = showDrill(pgn);
-      const shown = comment();
-      leave();
-      return shown;
-    };
+  test('clears the last line’s comment for a line without an introduction', async () => {
+    // Its lines: 1. e4 e5, ending on a comment, then 1. d4 d5.
+    const { boardEl } = showDrill(pgnOf('1. e4 e5 {Open game} *', '1. d4 d5 *'));
+    await playMove(boardEl, 'e2', 'e4');
+    waitFor(OPPONENT_DELAY_MS);
+    expect(comment()).toBe('1... e5: Open game');
 
-    // As in a Lichess study whose first chapter sets out the moves the later ones go on from.
-    expect(
-      lineStart(pgnOf('{Overview} 1. e4 e5 2. Nf3 *', '{Main line} 1. e4 e5 2. Nf3 Nc6 *')),
-    ).toBe('Overview Main line');
-    // A game stops before an illegal move (2. Ke3), so its line ends at 1... e5.
-    expect(lineStart(pgnOf('{Cut short} 1. e4 e5 2. Ke3 *', '{Goes on} 1. e4 e5 2. Nf3 *'))).toBe(
-      'Cut short Goes on',
-    );
-    // A game without moves, such as a study's introduction chapter, isn't any line's.
-    expect(lineStart(pgnOf('{About this study} *', '{First chapter} 1. e4 *'))).toBe(
-      'First chapter',
-    );
+    waitFor(NEXT_LINE_AFTER_COMMENT_MS);
+
+    expect(title()).toBe('Line 2 of 2');
+    expect(comment()).toBe('');
   });
 
   test('shows each new comment from its first line, however far the last one was', async () => {
@@ -194,6 +191,21 @@ describe('moves that are not the line’s', () => {
     expect(showMoveOffered()).toBe(false);
   });
 
+  test('takes a move from the same square, or to the same one, as wrong', async () => {
+    const { tree, boardEl } = showDrill(OPEN_GAMES);
+    await playMove(boardEl, 'e2', 'e4');
+    waitFor(OPPONENT_DELAY_MS); // 1... e5; the line goes on with 2. Nf3
+
+    for (const [from, to] of [
+      ['g1', 'h3'],
+      ['f2', 'f3'],
+    ]) {
+      await playMove(boardEl, from, to);
+      expect(status()).toBe('Not this move. Try again.');
+      await expectPosition(boardEl, nodeAt(tree, 'e4 e5'));
+    }
+  });
+
   test('"Show move" draws the move, through more wrong tries, till the user plays it', async () => {
     const { boardEl } = showDrill(OPEN_GAMES);
     await playMove(boardEl, 'd2', 'd4');
@@ -224,6 +236,7 @@ describe('moves that are not the line’s', () => {
     const { tree, boardEl } = showDrill(OPEN_GAMES);
     await playMove(boardEl, 'e2', 'e4');
 
+    // The opponent's move: one the board would take if it let the side to move play.
     await playMove(boardEl, 'e7', 'e5');
 
     await expectPosition(boardEl, nodeAt(tree, 'e4'));
@@ -257,6 +270,29 @@ describe('moves that are not the line’s', () => {
     },
   );
 
+  test('flashes only for a wrong move, not for a move of another line after it', async () => {
+    // Its lines: 1. e4 e5, then 1. d4 d5.
+    const { boardEl } = showDrill(pgnOf('1. e4 e5 *', '1. d4 d5 *'));
+    await playMove(boardEl, 'a2', 'a3');
+    expect(boardEl.classList.contains('wrong')).toBe(true);
+    // The flash ends with its animation (0.6s), which a busy machine may take longer to run.
+    await expect.poll(() => boardEl.classList.contains('wrong'), { timeout: 3000 }).toBe(false);
+
+    await playMove(boardEl, 'd2', 'd4');
+
+    expect(status()).toBe('d4 belongs to another of your lines. Play this line’s move.');
+    expect(boardEl.classList.contains('wrong')).toBe(false);
+  });
+
+  test('"Show move" draws the move after a move of another line too', async () => {
+    const { boardEl } = showDrill(pgnOf('1. e4 e5 *', '1. d4 d5 *'));
+    await playMove(boardEl, 'd2', 'd4');
+
+    await button('Show move').click();
+
+    await expectArrows(boardEl, ['e2e4']);
+  });
+
   test('counts no mistake for a line whose only other try was a move of another line', async () => {
     // Its lines: 1. e4 e5, then 1. d4 d5.
     const { boardEl } = showDrill(pgnOf('1. e4 e5 *', '1. d4 d5 *'));
@@ -268,6 +304,37 @@ describe('moves that are not the line’s', () => {
     waitFor(OPPONENT_DELAY_MS + NEXT_LINE_DELAY_MS);
 
     expect(text('.summary')).toContain('0 lines with mistakes');
+  });
+});
+
+describe('short windows', () => {
+  test("keeps the summary's title whole at the largest font size on a small phone", async () => {
+    await setWindowSize(320, 640);
+    doubleText('h1', 18);
+    showDrill('1. e4 *', 'black');
+
+    waitFor(OPPONENT_DELAY_MS + NEXT_LINE_DELAY_MS);
+
+    expect(title()).toBe('Training complete');
+    const heading = document.querySelector('h1');
+    expect(heading.scrollWidth).toBeLessThanOrEqual(heading.clientWidth);
+    expect(heading.scrollHeight).toBeLessThanOrEqual(heading.clientHeight); // not cut short
+  });
+
+  test('keeps the message, "Show move" and the comment in view, in a short window', async () => {
+    await setWindowSize(360, 568);
+    const intro = '{Develop quickly, castle early and fight for the centre with pawns.}';
+    const { boardEl } = showDrill(`${intro} 1. e4 e5 2. Nf3 (2. Bc4) *`);
+    await playMove(boardEl, 'e2', 'e4');
+    waitFor(OPPONENT_DELAY_MS);
+    await playMove(boardEl, 'f1', 'c4');
+
+    expect(status()).toBe('Bc4 belongs to another of your lines. Play this line’s move.');
+    const panel = document.querySelector('.panel .scroll').getBoundingClientRect();
+    for (const shown of document.querySelectorAll('.status, .show-move, .comment')) {
+      const box = shown.getBoundingClientRect();
+      expect(box.top >= panel.top && box.bottom <= panel.bottom, shown.className).toBe(true);
+    }
   });
 });
 
@@ -299,38 +366,51 @@ describe('the end of the drill', () => {
     expect(location.hash).toBe(`#/opening/${OPENING_ID}`);
   });
 
-  test('saves the line it is on and the mistakes so far, for a restarted app', async () => {
-    const { boardEl } = showDrill(OPEN_GAMES);
-    expect(pageState()).toEqual({ line: 0, mistakes: 0 });
+  // Android restarting the app: the page is left, and shown again with its history entry.
+  const restart = drill => {
+    drill.leave();
+    return showDrill(OPEN_GAMES);
+  };
 
-    await playOpenGames(boardEl, [1]);
-    expect(pageState()).toEqual({ line: 1, mistakes: 1 });
+  test('takes up its line after a restart, from move 1, with the mistakes before', async () => {
+    const drill = showDrill(OPEN_GAMES);
+    await playOpenGames(drill.boardEl, [1]);
+    await playMove(drill.boardEl, 'e2', 'e4');
 
-    await playOpenGames(boardEl, [0]);
-    expect(pageState()).toEqual({ line: 2, mistakes: 1 });
-  });
-
-  test('takes up a restarted app’s line from move 1, with the mistakes made before', async () => {
-    history.replaceState({ line: 1, mistakes: 1 }, '');
-    const { tree, boardEl } = showDrill(OPEN_GAMES);
+    const { tree, boardEl } = restart(drill);
     expect(title()).toBe('Line 2 of 2');
     await expectPosition(boardEl, tree);
-
-    await playMove(boardEl, 'e2', 'e4');
-    waitFor(OPPONENT_DELAY_MS);
-    await playMove(boardEl, 'g1', 'f3');
-    waitFor(NEXT_LINE_DELAY_MS);
+    await playOpenGames(boardEl, [0]);
 
     expect(text('.summary')).toContain('1 line with mistakes');
   });
 
-  test('shows the summary again when a restarted app had finished the drill', () => {
-    history.replaceState({ line: 2, mistakes: 0 }, '');
+  test('goes on to the next line when the app restarts in the pause after a line', async () => {
+    const drill = showDrill(OPEN_GAMES);
+    await playMove(drill.boardEl, 'a2', 'a3');
+    await playMove(drill.boardEl, 'e2', 'e4');
+    waitFor(OPPONENT_DELAY_MS);
+    await playMove(drill.boardEl, 'g1', 'f3');
+    waitFor(OPPONENT_DELAY_MS);
+    expect(status()).toBe('Line complete');
 
-    showDrill(OPEN_GAMES);
+    const { boardEl } = restart(drill);
+    expect(title()).toBe('Line 2 of 2');
+    await playOpenGames(boardEl, [0]);
+
+    expect(text('.summary')).toContain('1 line with mistakes');
+  });
+
+  test('shows the summary again when the app restarts after the drill', async () => {
+    const drill = showDrill(OPEN_GAMES);
+    await playOpenGames(drill.boardEl, [0, 1]);
+
+    restart(drill);
 
     expect(title()).toBe('Training complete');
-    expect(text('.summary')).toContain('2 lines done');
+    expect(text('.summary').replace(/(done|mistakes)/g, '$1 ')).toBe(
+      '2 lines done 1 line with mistakes Back to opening',
+    );
   });
 
   test("stops the app's next move when the drill is left", () => {

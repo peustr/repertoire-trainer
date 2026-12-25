@@ -13,6 +13,7 @@ import {
 } from '../../web/js/ui.js';
 import { arrows, placement, placementOf, playMove, squaresMarked } from './helpers/board.js';
 import { nextFrame } from './helpers/frame.js';
+import { doubleText, setWindowSize } from './helpers/pages.js';
 import { START } from './helpers/positions.js';
 
 // 1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#
@@ -27,6 +28,24 @@ describe('dialogs', () => {
 
     expect(dialog.returnValue).toBe('yes');
     await expect.poll(() => dialog.isConnected).toBe(false);
+  });
+
+  test('confirmDialog fits its buttons at the largest font size on a small phone', async () => {
+    await setWindowSize(320, 568);
+    doubleText('dialog button', 15);
+
+    const confirmed = confirmDialog('Delete "Italian"?', 'Delete');
+
+    const dialog = document.querySelector('dialog');
+    const { paddingLeft, paddingRight } = getComputedStyle(dialog);
+    const box = dialog.getBoundingClientRect();
+    for (const answer of dialog.querySelectorAll('button')) {
+      const { left, right } = answer.getBoundingClientRect();
+      expect(left).toBeGreaterThanOrEqual(box.left + parseFloat(paddingLeft));
+      expect(right).toBeLessThanOrEqual(box.right - parseFloat(paddingRight));
+    }
+    await userEvent.click(page.getByRole('button', { name: 'Cancel' }));
+    expect(await confirmed).toBe(false);
   });
 
   test.each([
@@ -70,7 +89,7 @@ describe('moving between pages', () => {
   });
 
   test('goBack from a page reached by its address goes to its parent, adding none', async () => {
-    history.replaceState(null, '', '#/drill/a1');
+    history.pushState(null, '', '#/drill/a1'); // with no entries after it
     const entries = history.length;
     // Each address change is announced later, which the test waits for, so that a later test
     // doesn't see it.

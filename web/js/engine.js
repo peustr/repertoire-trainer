@@ -6,9 +6,14 @@
 import * as store from './store.js';
 
 // The settings dialog (opening.js) changes these. Depth 20 takes a phone some seconds per position;
-// `lines` is how many of the best moves are shown; `memory` is the hash table's size in MB.
+// `lines` is how many of the best moves are shown; `memory` is the hash table's size in MB, which
+// Stockfish uses on top of about 50 MB of its own (README).
 const DEFAULT_SETTINGS = { depth: 20, lines: 3, memory: 32 };
-export const settings = () => ({ ...DEFAULT_SETTINGS, ...store.engineSettings() });
+// Read from storage when first needed after quit(), which leaving the opening page and saving new
+// settings call.
+let currentSettings = null;
+export const settings = () =>
+  (currentSettings ??= { ...DEFAULT_SETTINGS, ...store.engineSettings() });
 
 let worker = null;
 let searching = false; // a `go` was sent and its `bestmove` hasn't arrived yet
@@ -26,16 +31,17 @@ let reportQueued = false;
 const READY_TIMEOUT_MS = 10_000;
 let readyTimer = null;
 
-// Analyses a position, calling onUpdate(lines) as the search deepens. Each line is { depth, cp or
-// mate (from White's side), pv (UCI moves) }; onUpdate(null) means Stockfish failed.
-export function analyse(fen, callback) {
+// Analyses a position, calling onLines(lines) as the search deepens. Each line is { depth, cp or
+// mate (from White's side), pv (UCI moves) }; onLines(null) means Stockfish failed.
+export function analyse(fen, onLines) {
   if (finished.has(fen)) {
     stop();
-    callback(finished.get(fen));
+    onLines(finished.get(fen));
     return;
   }
-  onUpdate = callback;
-  // The position being searched isn't searched again; what was found is reported at once.
+  onUpdate = onLines;
+  // The position being searched isn't searched again; what was found is reported at once. (A
+  // search not cut short has no position waiting after it: asking for another one stops it.)
   if (searching && !cutShort && fen === searchedFen) {
     report();
     return;
@@ -67,6 +73,7 @@ export function stop() {
 // Ends the engine and frees its memory. The next analyse() starts a new one, with the settings of
 // that moment.
 export function quit() {
+  currentSettings = null;
   clearTimeout(readyTimer);
   worker?.terminate();
   worker = null;
@@ -77,8 +84,8 @@ export function quit() {
   pausedFen = null;
 }
 
-// A search stops while the app is out of sight, and goes on when it's back. One that stop() is
-// already ending is left to end.
+// A search stops while the app is out of sight, and its position is searched again when the app is
+// back. One that stop() is already ending is left to end.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && searching && onUpdate) {
     pausedFen = waitingFen || searchedFen;

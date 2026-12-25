@@ -36,8 +36,16 @@ export async function startWithOpening(page, { name, pgn, colour = 'White' }) {
 }
 
 const board = page => page.locator('.board');
-// The pieces on the board as a FEN's first field, and the arrows drawn on it ("f1b5").
-export const boardPlacement = page => board(page).evaluate(placement);
+
+// The board after 1. e4 e5, and after 1. e4 e5 2. Bc4 Nf6, as a FEN's first field.
+export const AFTER_E4_E5 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR';
+export const AFTER_BC4_NF6 = 'rnbqkb1r/pppp1ppp/5n2/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR';
+
+// Waits for the pieces on the board to be as a FEN's first field gives them.
+export const expectBoard = (page, fen) =>
+  expect.poll(() => board(page).evaluate(placement)).toBe(fen);
+
+// The arrows drawn on the board, such as "f1b5".
 export const boardArrows = page => board(page).evaluate(arrows);
 
 // Plays a move by tapping its two squares.
@@ -46,4 +54,19 @@ export async function playMove(page, from, to) {
     const position = await board(page).evaluate(squareCentre, square);
     await page.locator('cg-board').tap({ position });
   }
+}
+
+// Plays a move by dragging its piece, in steps as a finger moves.
+export async function dragMove(page, from, to) {
+  const box = await page.locator('cg-board').boundingBox();
+  const at = async square => {
+    const { x, y } = await board(page).evaluate(squareCentre, square);
+    return [box.x + x, box.y + y];
+  };
+  const [fromX, fromY] = await at(from);
+  const [toX, toY] = await at(to);
+  await page.mouse.move(fromX, fromY);
+  await page.mouse.down();
+  await page.mouse.move(toX, toY, { steps: 10 });
+  await page.mouse.up();
 }

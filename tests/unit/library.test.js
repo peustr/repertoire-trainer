@@ -3,20 +3,38 @@ import { describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { renderLibrary } from '../../web/js/library.js';
 import * as store from '../../web/js/store.js';
-import { button, showPage } from './helpers/pages.js';
+import { button, doubleText, setWindowSize, showPage } from './helpers/pages.js';
 import { failWrites, limitStorage, storageUsed } from './helpers/storage.js';
 
 const ITALIAN_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bc4 (3. Bb5 a6) *';
 const SUMMARY = { lineCount: 1, illegalMoveCount: 0, skippedGameCount: 0 };
 
 const showLibrary = () => showPage('library', renderLibrary);
+// Adds openings named "Opening 1" to "Opening <count>".
+const addOpenings = count => {
+  for (let i = 1; i <= count; i++)
+    store.addOpening({ name: `Opening ${i}`, colour: 'white', ...SUMMARY }, ITALIAN_PGN);
+};
 const cards = () => [...document.querySelectorAll('.card .open')].map(card => card.innerText);
 const nameField = () => page.getByRole('textbox', { name: 'Name' });
 const pgnField = () => page.getByPlaceholder('…or paste PGN here');
 const dialog = () => page.getByRole('dialog');
 
+// The contrast ratio of two colours as getComputedStyle gives them: "rgb(…)", with channels up to
+// 255, or "color(srgb …)", with channels up to 1 (WCAG 2's formula).
+function contrast(first, second) {
+  const luminance = colour => {
+    const scale = colour.startsWith('color(') ? 1 : 255;
+    const [r, g, b] = colour.match(/[\d.]+/g).map(channel => channel / scale);
+    const linear = c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  };
+  const [lighter, darker] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 describe('the list', () => {
-  test('shows each opening as added, with its colour, its lines and what its PGN left out', () => {
+  test('shows each opening as added, with colour, lines and what its PGN left out', async () => {
     store.addOpening(
       { name: 'Sicilian', colour: 'black', lineCount: 1, illegalMoveCount: 2, skippedGameCount: 1 },
       '1. e4 c5 *',
@@ -29,8 +47,34 @@ describe('the list', () => {
       'Sicilian\nBlack · 1 line\n2 illegal moves · 1 game left out',
       'Italian\nWhite · 2 lines',
     ]);
-    const dots = [...document.querySelectorAll('.card .dot')].map(dot => dot.classList[1]);
-    expect(dots).toEqual(['black', 'white']);
+    // White's dot has the colour of the text, Black's is dark.
+    const [blackDot, whiteDot] = [...document.querySelectorAll('.dot')].map(
+      dot => getComputedStyle(dot).backgroundColor,
+    );
+    expect(whiteDot).toBe(getComputedStyle(document.body).color);
+    expect(contrast(whiteDot, blackDot)).toBeGreaterThan(10);
+    await expect.element(page.getByText('No openings yet')).not.toBeInTheDocument();
+  });
+
+  test("shows each opening's name whole, the tails of g, j, p, q and y included", async () => {
+    store.addOpening({ name: 'gjpqy Najdorf', colour: 'black', ...SUMMARY }, ITALIAN_PGN);
+    showLibrary();
+
+    const name = document.querySelector('.name');
+    const text = document.createRange();
+    text.selectNode(name.lastChild); // its text, after the colour dot
+    expect(text.getBoundingClientRect().height).toBeLessThanOrEqual(name.clientHeight);
+  });
+
+  test('grows the colour dot with the name, at a larger font size', async () => {
+    store.addOpening({ name: 'Italian', colour: 'white', ...SUMMARY }, ITALIAN_PGN);
+    showLibrary();
+    const dotSize = () => document.querySelector('.dot').getBoundingClientRect().height;
+    expect(dotSize()).toBeCloseTo(11, 0);
+
+    doubleText('.name', 16);
+
+    expect(dotSize()).toBeCloseTo(22, 0);
   });
 
   test('says when there are no openings yet', async () => {
@@ -47,12 +91,108 @@ describe('the list', () => {
 
     expect(location.hash).toBe(`#/opening/${store.openings()[0].id}`);
   });
+
+  test('keeps its place in the list when the user comes back from an opening', async () => {
+    addOpenings(25);
+    const library = showLibrary();
+    const list = document.querySelector('.scroll');
+    list.scrollTop = list.scrollHeight;
+    const place = list.scrollTop;
+    // Opened straight away, before the browser has said that scrolling ended (scrollend).
+    const cards = [...document.querySelectorAll('button.open')];
+    cards.find(card => card.textContent.includes('Opening 24')).click();
+    library.leave(); // as app.js takes the library off to show the opening
+    const back = new Promise(resolve => addEventListener('popstate', resolve, { once: true }));
+    history.back();
+    await back;
+
+    showLibrary();
+
+    expect(place).toBeGreaterThan(0);
+    expect(document.querySelector('.scroll').scrollTop).toBe(place);
+  });
+
+  test('keeps its place in the list when Android restarts the app', async () => {
+    addOpenings(25);
+    const library = showLibrary();
+    const list = document.querySelector('.scroll');
+    const scrolled = new Promise(resolve => list.addEventListener('scrollend', resolve));
+    list.scrollTop = 300;
+    await scrolled;
+    library.leave();
+
+    showLibrary(); // the restarted page, in the same history entry
+
+    expect(document.querySelector('.scroll').scrollTop).toBe(300);
+  });
 });
 
 describe('adding an opening', () => {
   // A PGN file as the file picker gives it.
   const pgnFile = (name, content = ITALIAN_PGN) => new File([content], name);
   const choose = file => userEvent.upload(document.querySelector('input[type=file]'), file);
+  // A file chosen as the file picker's change event gives it (userEvent.upload sends a copy).
+  const chooseAsGiven = file => {
+    const fileInput = document.querySelector('input[type=file]');
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+    fileInput.dispatchEvent(new Event('change'));
+  };
+  // A file from the cloud, read slowly: its reading ends when finishReading() is called.
+  async function cloudFile(name) {
+    const file = pgnFile(name);
+    const bytes = await file.arrayBuffer();
+    let finish;
+    file.arrayBuffer = () => new Promise(resolve => (finish = () => resolve(bytes)));
+    const finishReading = async () => {
+      finish();
+      await new Promise(resolve => setTimeout(resolve)); // the reading ends
+    };
+    return { file, finishReading };
+  }
+
+  test('shows the file chosen last, also when one chosen before is still being read', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    const { file, finishReading } = await cloudFile('Italian.pgn');
+    chooseAsGiven(file);
+    chooseAsGiven(pgnFile('Sicilian.pgn', '1. e4 c5 *'));
+    await expect.element(nameField()).toHaveValue('Sicilian');
+
+    await finishReading();
+
+    expect(nameField().element().value).toBe('Sicilian');
+    expect(pgnField().element().value).toBe('1. e4 c5 *');
+  });
+
+  test('keeps the PGN the user pasted while a chosen file was still being read', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    const { file, finishReading } = await cloudFile('Italian.pgn');
+    chooseAsGiven(file);
+    await pgnField().fill('1. d4 d5 2. c4 *');
+    await nameField().fill('QGD');
+
+    await finishReading();
+
+    expect(pgnField().element().value).toBe('1. d4 d5 2. c4 *');
+    expect(nameField().element().value).toBe('QGD');
+  });
+
+  test("fits the file button's text in it at the largest font size on a small phone", async () => {
+    await setWindowSize(320, 568);
+    showLibrary();
+    await button('Add opening').click();
+
+    doubleText('dialog button', 15);
+
+    const fileButton = button('Choose PGN file').element();
+    const text = document.createRange();
+    text.selectNodeContents(fileButton);
+    const padding = parseFloat(getComputedStyle(fileButton).paddingLeft);
+    expect(text.getBoundingClientRect().width).toBeLessThanOrEqual(
+      fileButton.clientWidth - 2 * padding,
+    );
+  });
 
   test('focuses the file button when the dialog opens, so that no keyboard comes up', async () => {
     showLibrary();
@@ -60,6 +200,7 @@ describe('adding an opening', () => {
     await button('Add opening').click();
 
     await expect.element(button('Choose PGN file')).toHaveFocus();
+    expect(document.querySelector('dialog .error').textContent).toBe(''); // no message yet
   });
 
   test('adds pasted PGN under the name given, as White unless Black is chosen', async () => {
@@ -134,6 +275,33 @@ describe('adding an opening', () => {
     await expect.element(page.getByText('This file is not a PGN.')).toBeVisible();
     await expect.element(pgnField()).toHaveValue('');
     await expect.element(nameField()).toHaveValue('');
+  });
+
+  // The largest file the Add dialog takes (library.js).
+  const MAX_FILE_BYTES = 5 * 1024 * 1024;
+
+  test('refuses a file too large for a PGN, such as a video, without reading it', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    const read = vi.spyOn(Blob.prototype, 'arrayBuffer');
+
+    await choose(new File([new Uint8Array(MAX_FILE_BYTES + 1).fill(0x20)], 'VID_0001.mp4'));
+
+    await expect
+      .element(page.getByText('This file is too large to be a PGN of openings.'))
+      .toBeVisible();
+    expect(read).not.toHaveBeenCalled();
+    await expect.element(nameField()).toHaveValue('');
+  });
+
+  test('reads a file of the largest size it takes', async () => {
+    showLibrary();
+    await button('Add opening').click();
+
+    await choose(new File([ITALIAN_PGN.padEnd(MAX_FILE_BYTES)], 'Italian.pgn'));
+
+    await expect.element(nameField()).toHaveValue('Italian');
+    expect(document.querySelector('dialog .error').textContent).toBe('');
   });
 
   test('changes nothing when the file picker is closed without a file', async () => {
@@ -283,10 +451,12 @@ describe('adding an opening', () => {
 
   test('opens a file chosen during an Android restart, while the library is shown', async () => {
     showLibrary();
+    // As UTF-8, with é in two bytes.
+    const bytes = String.fromCharCode(...new TextEncoder().encode(RETI));
 
-    expect(window.appOpenFile(btoa(ITALIAN_PGN), 'Italian.pgn')).toBe(true); // the page has it
-    await expect.element(nameField()).toHaveValue('Italian');
-    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    expect(window.appOpenFile(btoa(bytes), 'Reti.pgn')).toBe(true); // the page has it
+    await expect.element(nameField()).toHaveValue('Reti');
+    await expect.element(pgnField()).toHaveValue(RETI);
   });
 
   test('opens a file chosen during an Android restart in place of an open dialog', async () => {
@@ -299,10 +469,21 @@ describe('adding an opening', () => {
     await expect.element(nameField()).toHaveValue('Italian');
   });
 
+  test('refuses a file too large for a PGN, chosen during an Android restart', async () => {
+    showLibrary();
+
+    // MainActivity.kt hands over at most one byte more than the dialog takes.
+    window.appOpenFile(btoa(' '.repeat(MAX_FILE_BYTES + 1)), 'VID_0001.mp4');
+
+    await expect
+      .element(page.getByText('This file is too large to be a PGN of openings.'))
+      .toBeVisible();
+  });
+
   test('says so when a file chosen during an Android restart could not be read', async () => {
     showLibrary();
 
-    window.appOpenFile(null, 'Huge.pgn');
+    window.appOpenFile(null, 'Italian.pgn');
 
     await expect.element(page.getByText('Could not read this file.')).toBeVisible();
     await expect.element(pgnField()).toHaveValue('');
@@ -320,9 +501,21 @@ describe('adding an opening', () => {
     expect(store.openings()).toEqual([]);
   });
 
+  test('refuses a name of only spaces', async () => {
+    showLibrary();
+
+    await button('Add opening').click();
+    await pgnField().fill(ITALIAN_PGN);
+    await nameField().fill('   ');
+    await button('Add').click();
+
+    await expect.element(dialog()).toBeVisible();
+    expect(nameField().element().validationMessage).toBe('Enter a name.');
+    expect(store.openings()).toEqual([]);
+  });
+
   test('scrolls the list to show a new opening below the others', async () => {
-    for (let i = 1; i <= 12; i++)
-      store.addOpening({ name: `Opening ${i}`, colour: 'white', ...SUMMARY }, ITALIAN_PGN);
+    addOpenings(12);
     showLibrary();
 
     await button('Add opening').click();
@@ -334,6 +527,15 @@ describe('adding an opening', () => {
     const card = [...document.querySelectorAll('.card')].at(-1).getBoundingClientRect();
     expect(card.top >= list.top && card.bottom <= list.bottom).toBe(true);
   });
+});
+
+test('shows the paste hint readably, with a contrast of 4.5:1 or more', async () => {
+  showLibrary();
+  await button('Add opening').click();
+
+  const textarea = pgnField().element();
+  const hint = getComputedStyle(textarea, '::placeholder').color;
+  expect(contrast(hint, getComputedStyle(textarea).backgroundColor)).toBeGreaterThanOrEqual(4.5);
 });
 
 describe('renaming and deleting', () => {
@@ -352,17 +554,22 @@ describe('renaming and deleting', () => {
     expect(cards()).toEqual(['Giuoco Piano\nWhite · 1 line']);
   });
 
-  test.each([
-    ['Add opening', 'Add', () => pgnField().fill(ITALIAN_PGN)],
-    ['Rename', 'Save', () => {}],
-  ])('the %s dialog refuses a blank name', async (opener, save, fillTheRest) => {
+  test('labels the name field, as the Add dialog does', async () => {
     store.addOpening(ITALIAN, ITALIAN_PGN);
     showLibrary();
 
-    await button(opener).click();
-    await fillTheRest();
+    await button('Rename').click();
+
+    await expect.element(dialog().getByText('Name', { exact: true })).toBeVisible();
+  });
+
+  test('refuses a blank name', async () => {
+    store.addOpening(ITALIAN, ITALIAN_PGN);
+    showLibrary();
+
+    await button('Rename').click();
     await nameField().fill('   ');
-    await button(save).click();
+    await button('Save').click();
 
     await expect.element(dialog()).toBeVisible();
     expect(nameField().element().validationMessage).toBe('Enter a name.');
@@ -378,10 +585,11 @@ describe('renaming and deleting', () => {
     await nameField().fill('The Italian Game, with 3... Bc5');
     await button('Save').click();
 
-    await expect
-      .element(page.getByText('There is not enough storage space left to save this.'))
-      .toBeVisible();
+    const message = page.getByText('There is not enough storage space left to save this.');
+    await expect.element(message).toBeVisible();
     expect(store.openings()[0].name).toBe('Italian');
+    await nameField().fill('Giuoco Piano'); // the user edits the name: the message goes
+    await expect.element(message).not.toBeInTheDocument();
   });
 
   test('deletes an opening once the user confirms', async () => {

@@ -14,10 +14,10 @@ import {
 } from './helpers/board.js';
 import { nextFrame } from './helpers/frame.js';
 import { freshCopy } from './helpers/modules.js';
-import { button, OPENING_ID, openingOf, showPage } from './helpers/pages.js';
+import { button, OPENING_ID, openingOf, setWindowSize, showPage } from './helpers/pages.js';
 import { fakeStockfish, info } from './helpers/stockfish.js';
 import { limitStorage, storageUsed } from './helpers/storage.js';
-import { nodeAt } from './helpers/tree.js';
+import { nodeAt, pgnOf } from './helpers/tree.js';
 
 // Its lines: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5; 1. e4 c5 2. Nf3; 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6.
 const ITALIAN =
@@ -76,15 +76,38 @@ function isInView(box, el) {
   return inner.top >= outer.top && inner.bottom <= outer.bottom;
 }
 const moveListBox = () => document.querySelector('.opening .scroll');
+// A CSS colour, such as "var(--flame)", as getComputedStyle gives colours.
+function colourOf(value) {
+  const probe = document.createElement('span');
+  probe.style.color = value;
+  document.querySelector('#app').append(probe);
+  const colour = getComputedStyle(probe).color;
+  probe.remove();
+  return colour;
+}
 
 // Opens the opening on 1. e4, whose comment is "King pawn", in a window of the given size, with
 // Stockfish on or off and set to show `lines` lines.
 async function showInWindow(width, height, engineOn, lines) {
-  await page.viewport(width, height);
-  onTestFinished(() => page.viewport(390, 844)); // the size vitest.config.js sets
-  store.saveEngineSettings({ depth: 20, lines, memory: 32 });
+  await setWindowSize(width, height);
+  store.saveEngineSettings({ depth: 20, lines, memory: 64 });
   history.replaceState({ at: [0], engine: engineOn }, '');
   return showOpening();
+}
+
+// Opens the opening on 1. e4 in a window of the given size, as showInWindow() does, and plays 13
+// moves of knights going out and back, which aren't in the PGN and take more rows than the scratch
+// line shows. Returns the last one.
+async function exploreInWindow(width, height, engineOn, lines) {
+  const { boardEl } = await showInWindow(width, height, engineOn, lines);
+  const knightMoves = [
+    ['g8', 'f6'],
+    ['g1', 'f3'],
+    ['f6', 'g8'],
+    ['f3', 'g1'],
+  ];
+  for (let i = 0; i < 13; i++) await playMove(boardEl, ...knightMoves[i % 4]);
+  return document.querySelector('.scratch .active');
 }
 
 // Forty moves of knights going out and back: more than the move list shows at once.
@@ -98,6 +121,36 @@ describe('moving through the opening', () => {
 
     expect(moveList()).toBe('1.e4 e5 (1...c5 2.Nf3) 2.Nf3! Nc6 3.Bc4 (3.Bb5 a6) 3...Bc5');
     expect(textOf('.move.mine')).toEqual(['1.e4', '2.Nf3', '2.Nf3!', '3.Bc4', '3.Bb5']);
+    // Each variation on lines of its own, and annotations in flame, apart from the move.
+    const variation = document.querySelector('.variation');
+    const box = el => el.getBoundingClientRect();
+    expect(box(variation).top).toBeGreaterThanOrEqual(box(variation.previousElementSibling).bottom);
+    expect(box(variation.nextElementSibling).top).toBeGreaterThanOrEqual(box(variation).bottom);
+    expect(getComputedStyle(document.querySelector('.glyphs')).color).toBe(
+      colourOf('var(--flame)'),
+    );
+  });
+
+  test('marks the move on the board, in flame', async () => {
+    showOpening();
+
+    await button('Next move').click();
+
+    expect(getComputedStyle(document.querySelector('.active')).backgroundColor).toBe(
+      colourOf('var(--flame)'),
+    );
+  });
+
+  test("shows a Black opening from Black's side, marking Black's moves as the user's", async () => {
+    const first = showOpening(ITALIAN, 'black');
+    expect(isFlipped(first.boardEl)).toBe(true);
+    expect(textOf('.move.mine')).toEqual(['e5', '1...c5', 'Nc6', 'a6', '3...Bc5']);
+
+    await button('Flip board').click(); // to White's side, kept in the page's saved state
+    first.leave();
+    const { boardEl } = showOpening(ITALIAN, 'black');
+
+    expect(isFlipped(boardEl)).toBe(false);
   });
 
   test('lists a variation inside a variation, the moves after it numbered again', () => {
@@ -121,13 +174,12 @@ describe('moving through the opening', () => {
     await expectPosition(boardEl, nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4 Bc5'));
   });
 
-  test('shows a comment that the PGN wraps across lines as running text', async () => {
-    // Exporters such as ChessBase wrap a PGN at about 80 characters, inside comments too.
-    showOpening('1. e4 {Develops quickly and\naims at f7.} *');
+  test("shows each game's comment on a move on a line of its own", async () => {
+    showOpening(pgnOf('1. e4 {Best by test} *', '1. e4 {Popular} *'));
 
     await button('Next move').click();
 
-    expect(comment()).toBe('Develops quickly and aims at f7.');
+    expect(comment()).toBe('Best by test\nPopular');
   });
 
   test('starts a new comment at its top, but keeps the scroll of one that stays', async () => {
@@ -257,7 +309,8 @@ describe('exploring moves that are not in the PGN', () => {
     expect(scratchMoves()).toEqual(['2.Bc4', 'Nf6']);
     expect(activeMove()).toBe('Nf6');
     expect(textOf('.moves .left-from')).toEqual(['e5']);
-    expect(pageState().at).toEqual([0, 0]); // the opening reopens on e5, in the PGN
+    const outline = selector => getComputedStyle(document.querySelector(selector)).boxShadow;
+    expect(outline('.moves .left-from')).not.toBe(outline('.moves .move:not(.left-from)'));
     await expect
       .poll(() => placement(boardEl))
       .toBe('rnbqkb1r/pppp1ppp/5n2/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR');
@@ -299,20 +352,49 @@ describe('exploring moves that are not in the PGN', () => {
     expect(activeMove()).toBe('2.Nf3!');
   });
 
-  // Opens the opening on 1. e4 in a window of the given size, as showInWindow() does, and plays
-  // 13 moves of knights going out and back, which aren't in the PGN and take more rows than the
-  // scratch line shows. Returns the last one.
-  async function exploreInWindow(width, height, engineOn, lines) {
-    const { boardEl } = await showInWindow(width, height, engineOn, lines);
-    const knightMoves = [
-      ['g8', 'f6'],
-      ['g1', 'f3'],
-      ['f6', 'g8'],
-      ['f3', 'g1'],
-    ];
-    for (let i = 0; i < 13; i++) await playMove(boardEl, ...knightMoves[i % 4]);
-    return document.querySelector('.scratch .active');
-  }
+  test('drops the scratch line when the move it starts from is tapped', async () => {
+    await exploreBishopsOpening();
+
+    await tapMove('e5');
+
+    expect(scratchMoves()).toEqual([]);
+    expect(activeMove()).toBe('e5');
+  });
+
+  test('reopens on the move of the PGN where the scratch line starts', async () => {
+    const { leave } = await exploreBishopsOpening();
+    leave();
+
+    history.pushState({ openedInApp: true }, '', `#/opening/${OPENING_ID}`); // from the library
+    showOpening();
+
+    expect(activeMove()).toBe('e5');
+    expect(scratchMoves()).toEqual([]);
+  });
+
+  test("numbers a scratch line that starts with Black's move", async () => {
+    const { boardEl } = showOpening();
+    await tapMove('2.Nf3!');
+
+    await playMove(boardEl, 'a7', 'a6');
+
+    expect(scratchMoves()).toEqual(['2...a6']);
+  });
+
+  test('castles queenside when the king moves two squares or onto its rook', async () => {
+    for (const to of ['c1', 'a1']) {
+      const { boardEl, leave } = showOpening('1. d4 d5 2. Nc3 Nc6 3. Bf4 Bf5 4. Qd2 Qd7 *');
+      for (let i = 0; i < 8; i++) await button('Next move').click();
+
+      await playMove(boardEl, 'e1', to);
+
+      expect(scratchMoves()).toEqual(['5.O-O-O']);
+      await expect
+        .poll(() => placement(boardEl))
+        .toBe('r3kbnr/pppqpppp/2n5/3p1b2/3P1B2/2N5/PPPQPPPP/2KR1BNR');
+      leave();
+    }
+  });
 
   // Phones whose windows, without the system bars, leave the panel little room (with 3 lines at
   // 360x728, see the next test but one).
@@ -380,6 +462,11 @@ describe('short windows', () => {
 
     expect(commentShows()).toBe(true);
     expect(rowOfMovesShows()).toBe(true);
+    if (engineOn) {
+      const info = document.querySelector('.info').getBoundingClientRect();
+      const linesBox = document.querySelector('.engine-lines').getBoundingClientRect();
+      expect(linesBox.top >= info.top && linesBox.bottom <= info.bottom).toBe(true);
+    }
   });
 
   test('scrolls the page in a window too short for the smallest board and panel', async () => {
@@ -391,6 +478,14 @@ describe('short windows', () => {
     expect(rowOfMovesShows()).toBe(true);
   });
 
+  test('keeps a long scratch line to two rows, in a tall window, scrolling the rest', async () => {
+    await exploreInWindow(390, 1200, false, 3);
+
+    const scratch = document.querySelector('.scratch');
+    expect(scratch.scrollHeight).toBeGreaterThan(scratch.clientHeight);
+    expect(scratch.getBoundingClientRect().height).toBeLessThanOrEqual(102); // two rows
+  });
+
   test.each([
     [320, 568],
     [360, 568],
@@ -399,6 +494,52 @@ describe('short windows', () => {
 
     expect(pageScrolls()).toBe(false);
     expect(commentShows()).toBe(true);
+  });
+});
+
+describe('the header', () => {
+  const header = () => document.querySelector('header');
+  const title = () => document.querySelector('h1');
+
+  // The font size of Android's settings scales all text: 130% and 200% are among its sizes. Here
+  // the font sizes are set instead, which in a browser scales em too, as Android doesn't
+  // (style.css); the activity tests check the page at Android's largest size (MainActivityTest.kt).
+  test.each([
+    [1.3, 360],
+    [2, 390],
+  ])('keeps the name on one line at %sx the font size, %spx wide', async (scale, width) => {
+    const largerText = document.head.appendChild(document.createElement('style'));
+    // Every text of the header grows: its own (15px), the title's (18px) and the switch's (13.5px).
+    largerText.textContent = [
+      `header { font-size: ${15 * scale}px }`,
+      `h1 { font-size: ${18 * scale}px }`,
+      `.switch { font-size: ${13.5 * scale}px }`,
+    ].join('\n');
+    onTestFinished(() => largerText.remove());
+    await showInWindow(width, 844, false, 3);
+
+    // "Italian" takes one line: the controls move to a second row rather than leave it too little
+    // room, in which it would be broken over two lines.
+    const lineHeight = parseFloat(getComputedStyle(title()).lineHeight);
+    expect(title().getBoundingClientRect().height).toBeLessThan(1.5 * lineHeight);
+    expect(title().scrollWidth).toBeLessThanOrEqual(title().clientWidth);
+    for (const control of header().querySelectorAll('button, .switch'))
+      expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+  });
+
+  test.each([
+    ['Italian Game', 320, 'whole'],
+    ['Sicilian Defence: Najdorf Variation, English Attack', 360, 'cut short'],
+  ])('shows "%s" beside the controls %ipx wide, on two lines at most: %s', async (...example) => {
+    const [name, width, shown] = example;
+    await setWindowSize(width, 640);
+    const [opening, tree] = openingOf(ITALIAN);
+    showPage('opening', renderOpening, { ...opening, name }, tree);
+
+    expect(header().getBoundingClientRect().height).toBeLessThan(60);
+    const switchTop = document.querySelector('.switch').getBoundingClientRect().top;
+    expect(switchTop).toBeLessThan(title().getBoundingClientRect().bottom);
+    expect(title().scrollHeight > title().clientHeight ? 'cut short' : 'whole').toBe(shown);
   });
 });
 
@@ -438,6 +579,34 @@ describe('reopening', () => {
     expect(moveListBox().scrollTop).toBeGreaterThan(0);
     expect(isInView(moveListBox(), document.querySelector('.moves .active'))).toBe(true);
     expect(document.scrollingElement.scrollTop).toBe(0);
+  });
+
+  test('reopens each opening at its own last move', async () => {
+    // Opens an opening of that id from the library, in a history entry of its own.
+    const reopen = id => {
+      history.pushState({ openedInApp: true }, '', `#/opening/${id}`);
+      const [opening, tree] = openingOf(ITALIAN);
+      return showPage('opening', renderOpening, { ...opening, id }, tree);
+    };
+    const first = reopen('first');
+    await tapMove('e5');
+    first.leave();
+    const second = reopen('second');
+    await tapMove('3.Bc4');
+    second.leave();
+
+    reopen('first');
+    expect(activeMove()).toBe('e5');
+  });
+
+  test('scrolls the move list up to the move on the board', async () => {
+    showOpening(KNIGHT_SHUFFLE);
+    await button('Next move').click();
+    moveListBox().scrollTop = moveListBox().scrollHeight; // the user scrolled down
+
+    await button('Next move').click();
+
+    expect(isInView(moveListBox(), document.querySelector('.moves .active'))).toBe(true);
   });
 
   test('scrolls the move list to the move a scratch line starts from', async () => {
@@ -492,12 +661,20 @@ describe('Stockfish', () => {
     const box = document.querySelector('.engine-lines').getBoundingClientRect();
     const depth = document.querySelector('.engine-lines .depth').getBoundingClientRect();
     expect(depth.right).toBeLessThanOrEqual(box.right);
+    // The moves are cut, ending in "…": the text that isn't drawn can't be measured, so the styles
+    // that cut it are checked.
+    const moves = document.querySelector('.engine-lines .pv');
+    expect(moves.scrollWidth).toBeGreaterThan(moves.clientWidth);
+    expect(getComputedStyle(moves)).toMatchObject({
+      overflowX: 'hidden',
+      textOverflow: 'ellipsis',
+    });
   });
 
   // Stockfish's lines take as much room as the settings ask for from the moment it is on, so that
   // the move list stays where it is, the move on the board in view.
   test.each([1, 3, 5])('keeps the move list in place as %i lines arrive', async lines => {
-    store.saveEngineSettings({ depth: 20, lines, memory: 32 });
+    store.saveEngineSettings({ depth: 20, lines, memory: 64 });
     showOpening();
     await stockfishSwitch().click();
     const top = moveListBox().getBoundingClientRect().top;
@@ -513,7 +690,7 @@ describe('Stockfish', () => {
   });
 
   test('keeps the move on the board in view when it is switched on', async () => {
-    store.saveEngineSettings({ depth: 20, lines: 5, memory: 32 });
+    store.saveEngineSettings({ depth: 20, lines: 5, memory: 64 });
     showOpening(KNIGHT_SHUFFLE);
     // The last move that the move list shows whole, at the bottom of its view.
     const bottom = moveListBox().getBoundingClientRect().bottom;
@@ -582,6 +759,15 @@ describe('Stockfish', () => {
     await expect.poll(whiteShareOfBar).toBe(0);
   });
 
+  test('fills the eval bar no further for a score above 10 pawns, as Lichess does', async () => {
+    history.replaceState({ engine: true }, '');
+    showOpening();
+
+    stockfish.say(info(20, { cp: 1500, pv: 'e2e4' }));
+
+    await expect.poll(whiteShareOfBar).toBeCloseTo(97.54, 1); // as for 1000 centipawns
+  });
+
   // Each PGN ends in the position named, after its number of moves (plies).
   test.each([
     ['checkmate', '1. f3 e5 2. g4 Qh4# *', 4, 'Checkmate', 0],
@@ -616,13 +802,15 @@ describe('Stockfish', () => {
     expect(stockfish.workers).toEqual([]);
   });
 
-  test('says when Stockfish could not start', async () => {
+  test('says when Stockfish could not start, hiding the eval bar it left', async () => {
     showOpening();
     await stockfishSwitch().click();
+    stockfish.say(info(12, { cp: 300, pv: 'e2e4' }));
 
     stockfish.crash();
 
     expect(engineMessage()).toBe('Stockfish could not start.');
+    await expect.element(document.querySelector('.eval')).not.toBeVisible();
   });
 
   test('ends Stockfish when the page is left', async () => {
@@ -647,19 +835,36 @@ describe('Stockfish settings', () => {
     await expect.element(setting('Memory')).toHaveValue('32');
     await setting('Depth').selectOptions('16');
     await setting('Lines').selectOptions('2');
-    await setting('Memory').selectOptions('64 MB');
+    await setting('Memory').selectOptions('128 MB');
     await button('Save').click();
 
-    expect(store.engineSettings()).toEqual({ depth: 16, lines: 2, memory: 64 });
+    expect(store.engineSettings()).toEqual({ depth: 16, lines: 2, memory: 128 });
     expect(before.terminated).toBe(true);
     expect(stockfish.worker.received).toEqual(
       expect.arrayContaining([
-        'setoption name Hash value 64',
+        'setoption name Hash value 128',
         'setoption name MultiPV value 2',
         'go depth 16',
       ]),
     );
     await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ['Lines', '2', { lines: 2 }, 'setoption name MultiPV value 2'],
+    ['Memory', '16 MB', { memory: 16 }, 'setoption name Hash value 16'],
+  ])('restart Stockfish when only %s is changed', async (name, choice, saved, command) => {
+    showOpening();
+    await stockfishSwitch().click();
+    const before = stockfish.worker;
+
+    await button('Stockfish settings').click();
+    await setting(name).selectOptions(choice);
+    await button('Save').click();
+
+    expect(store.engineSettings()).toEqual({ depth: 20, lines: 3, memory: 32, ...saved });
+    expect(before.terminated).toBe(true);
+    expect(stockfish.worker.received).toContain(command);
   });
 
   test('leave Stockfish running when saved unchanged', async () => {

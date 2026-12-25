@@ -1,32 +1,58 @@
 // Library page: the list of openings, with add, rename and delete.
 import { parseRepertoire, summarize } from './chess.js';
 import * as store from './store.js';
-import { confirmDialog, h, icon, openDialog, openPage, plural, trySaving } from './ui.js';
+import {
+  confirmDialog,
+  h,
+  icon,
+  openDialog,
+  openPage,
+  pageState,
+  plural,
+  savePageState,
+  trySaving,
+} from './ui.js';
 
 const COLOUR_NAMES = { white: 'White', black: 'Black' };
 
-// The Add dialog reads a pasted PGN after this pause in typing: a long PGN takes a moment to read.
+// The Add dialog reads its PGN (typed, pasted or from a file) after this pause, as a long PGN
+// takes a moment to read.
 const READ_DELAY_MS = 300;
+
+// The largest file the Add dialog takes. Storage holds about 5 million characters in all (README),
+// and a PGN takes about a byte per character, so a larger one couldn't be added. It is refused
+// before it is read, as reading a video picked by mistake could use up the app's memory.
+// (MainActivity.kt hands over a byte more.)
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 // A file chosen just before Android restarted the app, or ended the page's process, arrives from
 // MainActivity.kt once the page has loaded: its bytes in base64, or null if the activity couldn't
 // read it. It opens the library, if another page shows (the user may have opened an opening while
 // the file was read), and the Add dialog with the file, in place of any dialog open. Returning
 // true tells the activity that the page has the file.
-let addFile = null; // set while the library shows
+let openAddDialog = null; // set while the library shows
 window.appOpenFile = (base64, fileName) => {
-  if (!addFile) openPage(); // the library's address
+  if (!openAddDialog) openPage(); // the library's address
   document.querySelector('dialog[open]')?.close();
-  const bytes = base64 === null ? null : Uint8Array.from(atob(base64), char => char.charCodeAt(0));
-  addFile(bytes && new File([bytes], fileName));
+  const dialog = openAddDialog();
+  if (base64 === null) dialog.showError(UNREADABLE);
+  else dialog.load(new File([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], fileName));
   return true;
 };
 
 export function renderLibrary(root) {
   const list = h('ul.openings');
+  const scroller = h('div.scroll', {}, list);
+  // The list's place is kept in the library's history entry, for coming back from an opening and
+  // for a restart: when scrolling ends, and on opening an opening, in case it hasn't yet.
+  scroller.addEventListener('scrollend', () => savePageState({ scrolled: scroller.scrollTop }));
+  const open = opening => {
+    savePageState({ scrolled: scroller.scrollTop });
+    openPage('opening', opening.id);
+  };
   const showOpenings = () => {
     const openings = store.openings();
-    list.replaceChildren(...openings.map(opening => openingCard(opening, showOpenings)));
+    list.replaceChildren(...openings.map(opening => openingCard(opening, open, showOpenings)));
     if (!openings.length)
       list.append(h('li.empty', {}, 'No openings yet. Add one from a PGN file.'));
   };
@@ -36,29 +62,26 @@ export function renderLibrary(root) {
     showOpenings();
     list.lastElementChild.scrollIntoView({ block: 'nearest' });
   };
-  addFile = file => showAddDialog(showAdded, file);
+  openAddDialog = () => showAddDialog(showAdded);
   root.append(
     h('header', {}, h('h1', {}, h('span.mark', {}, '♞'), 'Openings')),
-    h('div.scroll', {}, list),
-    h(
-      'footer',
-      {},
-      h('button.primary', { onclick: () => showAddDialog(showAdded) }, 'Add opening'),
-    ),
+    scroller,
+    h('footer', {}, h('button.primary', { onclick: openAddDialog }, 'Add opening')),
   );
+  scroller.scrollTop = pageState().scrolled || 0;
   return () => {
-    addFile = null;
+    openAddDialog = null;
   };
 }
 
-function openingCard(opening, refresh) {
+function openingCard(opening, open, refresh) {
   const leftOut = leftOutSummary(opening);
   return h(
     'li.card',
     {},
     h(
       'button.open',
-      { onclick: () => openPage('opening', opening.id) },
+      { onclick: () => open(opening) },
       h('span.name', {}, h('span.dot.' + opening.colour), opening.name),
       h(
         'span.meta',
@@ -92,26 +115,26 @@ function leftOutSummary({ illegalMoveCount, skippedGameCount }) {
 
 // What a PGN leaves out, in full, for the Add dialog.
 function leftOutDetails(tree) {
-  const moves = tree.illegalMoves.length;
-  const games = tree.skippedGames;
+  const moveCount = tree.illegalMoves.length;
+  const gameCount = tree.skippedGames;
   const sentences = [];
-  if (moves) {
+  if (moveCount) {
     // No line break inside a move: a no-break space after its number, no-break hyphens in "O-O-O".
     const shown = tree.illegalMoves
       .slice(0, 5)
       .map(move => move.replace(/ /g, '\u00a0').replace(/-/g, '\u2011'));
-    const list = shown.join(', ') + (moves > 5 ? ` and ${moves - 5} more` : '');
+    const list = shown.join(', ') + (moveCount > 5 ? ` and ${moveCount - 5} more` : '');
     sentences.push(
-      moves === 1
+      moveCount === 1
         ? `1 illegal move: ${list}. Lines through it stop before it.`
-        : `${moves} illegal moves: ${list}. Lines through them stop before them.`,
+        : `${moveCount} illegal moves: ${list}. Lines through them stop before them.`,
     );
   }
-  if (games) {
+  if (gameCount) {
     sentences.push(
-      games === 1
+      gameCount === 1
         ? '1 game starts from another position and is left out.'
-        : `${games} games start from another position and are left out.`,
+        : `${gameCount} games start from another position and are left out.`,
     );
   }
   return sentences.join(' ');
@@ -139,17 +162,52 @@ async function readText(file) {
   }
 }
 
-// The Add dialog. `chosenFile` is a file chosen across a restart, if any, to load: a File, or null
-// for one that couldn't be read. Calls done() once the opening is saved.
-function showAddDialog(done, chosenFile) {
+const UNREADABLE = 'Could not read this file.';
+
+// A chosen file's text, or the message that says why it can't be added.
+async function readPgnFile(file) {
+  if (file.size > MAX_FILE_BYTES)
+    return { error: 'This file is too large to be a PGN of openings.' };
+  let text;
+  try {
+    text = await readText(file);
+  } catch {
+    return { error: UNREADABLE }; // such as a cloud file, while offline
+  }
+  // A file that isn't text, such as a photo picked by mistake, has NUL characters; a PGN has none.
+  if (text.includes('\0')) return { error: 'This file is not a PGN.' };
+  return { text };
+}
+
+// fn, called once the calls to the returned function pause for `ms`; its cancel() drops a call that
+// is waiting.
+function afterPause(fn, ms) {
+  let timer;
+  const call = () => {
+    clearTimeout(timer);
+    timer = setTimeout(fn, ms);
+  };
+  call.cancel = () => clearTimeout(timer);
+  return call;
+}
+
+// The Add dialog. Calls done() once the opening is saved. Returns what a file chosen across a
+// restart needs: load(file), and showError(message) for one that couldn't be read.
+function showAddDialog(done) {
+  // A file from the cloud can take a while to read, and meanwhile the user may choose another or
+  // write the PGN themselves: only the last of these is shown.
+  let lastLoad = 0;
   const name = nameField('');
   const pgn = h('textarea', {
     rows: 6,
     placeholder: '…or paste PGN here',
-    oninput: () => check(),
+    oninput: () => {
+      lastLoad++; // drops a file still being read
+      pgnChanged();
+    },
   });
   const warning = h('p.warning');
-  const error = h('p.error');
+  const errorBox = h('p.error');
 
   // The PGN is read once per text: the note on what it leaves out and the saving share the reading.
   let parsed = { text: null, tree: null };
@@ -157,30 +215,23 @@ function showAddDialog(done, chosenFile) {
     if (parsed.text !== pgn.value) parsed = { text: pgn.value, tree: parseRepertoire(pgn.value) };
     return parsed.tree;
   };
-  let readTimer;
-  const check = () => {
-    error.textContent = '';
-    clearTimeout(readTimer);
-    readTimer = setTimeout(() => {
-      warning.textContent = pgn.value.trim() ? leftOutDetails(readPgn()) : '';
-    }, READ_DELAY_MS);
+  const showWarning = afterPause(() => {
+    warning.textContent = pgn.value.trim() ? leftOutDetails(readPgn()) : '';
+  }, READ_DELAY_MS);
+  const pgnChanged = () => {
+    errorBox.textContent = '';
+    showWarning();
   };
 
   // The file's name, without its extension, is the opening's name unless the user typed another.
   let fileName = '';
-  const unreadable = () => (error.textContent = 'Could not read this file.');
+  const showError = message => (errorBox.textContent = message);
   const load = async file => {
-    let text;
-    try {
-      text = await readText(file);
-    } catch {
-      unreadable(); // such as a cloud file, while offline
-      return;
-    }
-    // A file that isn't text, such as a photo picked by mistake, has NUL characters; a PGN has
-    // none.
-    if (text.includes('\0')) {
-      error.textContent = 'This file is not a PGN.';
+    const thisLoad = ++lastLoad;
+    const { text, error } = await readPgnFile(file);
+    if (thisLoad !== lastLoad) return; // another file was chosen, or PGN written, meanwhile
+    if (error) {
+      showError(error);
       return;
     }
     pgn.value = text;
@@ -188,7 +239,7 @@ function showAddDialog(done, chosenFile) {
       name.value = fileName = file.name.replace(/\.[^.]*$/, '');
       checkName(name);
     }
-    check();
+    pgnChanged();
   };
   const fileInput = h('input', {
     type: 'file',
@@ -226,7 +277,7 @@ function showAddDialog(done, chosenFile) {
       h('span.caption', {}, 'Colour'),
       h('div.choices', {}, colourChoice('white'), colourChoice('black')),
     ),
-    error,
+    errorBox,
     h(
       'div.actions',
       {},
@@ -234,17 +285,16 @@ function showAddDialog(done, chosenFile) {
       h('button.primary', {}, 'Add'),
     ),
   );
-  dialog.addEventListener('close', () => clearTimeout(readTimer));
-  if (chosenFile) load(chosenFile);
-  else if (chosenFile === null) unreadable();
+  dialog.addEventListener('close', () => showWarning.cancel());
 
   const form = dialog.querySelector('form');
   form.addEventListener('submit', event => {
     const tree = readPgn();
     if (!tree.children.length) {
       event.preventDefault();
-      error.textContent =
-        'No moves found. Choose a PGN file or paste PGN that starts from the initial position.';
+      showError(
+        'No moves found. Choose a PGN file or paste PGN that starts from the initial position.',
+      );
       return;
     }
     const entry = {
@@ -253,18 +303,20 @@ function showAddDialog(done, chosenFile) {
       ...summarize(tree),
     };
     const message = 'There is not enough storage space left for this PGN.';
-    if (trySaving(() => store.addOpening(entry, pgn.value), error, message)) done();
+    if (trySaving(() => store.addOpening(entry, pgn.value), errorBox, message)) done();
     else event.preventDefault();
   });
+  return { load, showError };
 }
 
 function showRenameDialog(opening, done) {
   const name = nameField(opening.name);
-  const error = h('p.error');
+  const errorBox = h('p.error');
+  name.addEventListener('input', () => (errorBox.textContent = ''));
   const dialog = openDialog(
     h('h2', {}, 'Rename opening'),
-    name,
-    error,
+    h('label.field', {}, h('span.caption', {}, 'Name'), name),
+    errorBox,
     h(
       'div.actions',
       {},
@@ -274,7 +326,8 @@ function showRenameDialog(opening, done) {
   );
   dialog.querySelector('form').addEventListener('submit', event => {
     const message = 'There is not enough storage space left to save this.';
-    if (trySaving(() => store.renameOpening(opening.id, name.value.trim()), error, message)) done();
+    const rename = () => store.renameOpening(opening.id, name.value.trim());
+    if (trySaving(rename, errorBox, message)) done();
     else event.preventDefault();
   });
   name.select();
@@ -282,7 +335,7 @@ function showRenameDialog(opening, done) {
 
 async function showDeleteDialog(opening, done) {
   if (await confirmDialog(`Delete “${opening.name}”? This can’t be undone.`, 'Delete')) {
-    store.deleteOpening(opening.id);
+    store.deleteOpening(opening.id); // takes room away, so it can't fill the storage (trySaving)
     done();
   }
 }

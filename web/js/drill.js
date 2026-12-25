@@ -28,19 +28,21 @@ export function renderDrill(root, opening, tree) {
   const drillLines = lines(tree);
   const repertoireMoves = movesByPosition(tree); // position → the SAN of the moves played from it
 
+  // A restarted app takes up the line it was on, from move 1, or the summary.
+  let lineIndex = pageState().line || 0;
+  let linesWithMistakes = pageState().mistakes || 0;
+
   const title = h('h1');
   const boardEl = h('div.board');
-  const board = makeBoard(boardEl, opening.colour, onMove);
+  // The summary has no board (showSummary).
+  let board = lineIndex < drillLines.length ? makeBoard(boardEl, opening.colour, onMove) : null;
   const boardArea = h('div.board-area', {}, boardEl);
   const status = h('p.status');
   const comment = h('p.comment');
   const showMoveButton = h('button.show-move', { hidden: true, onclick: showMove }, 'Show move');
-  const panel = h('div.scroll', {}, status, showMoveButton, comment);
-  root.append(pageHeader(title), boardArea, h('div.panel', {}, panel));
+  const scrollBox = h('div.scroll', {}, status, showMoveButton, comment);
+  root.append(pageHeader(title), boardArea, h('div.panel', {}, scrollBox));
 
-  // A restarted app takes up the line it was on, from move 1.
-  let lineIndex = pageState().line || 0;
-  let linesWithMistakes = pageState().mistakes || 0;
   let line; // the nodes of the line being drilled
   let moveIndex; // the index in `line` of the move to play next
   let node; // the position on the board
@@ -56,7 +58,6 @@ export function renderDrill(root, opening, tree) {
     node = tree;
     madeMistake = false;
     title.textContent = `Line ${lineIndex + 1} of ${drillLines.length}`;
-    savePageState({ line: lineIndex, mistakes: linesWithMistakes });
     showComment(comment, line.at(-1).introduction); // see newNode in chess.js
     nextTurn();
   }
@@ -95,7 +96,7 @@ export function renderDrill(root, opening, tree) {
       status.textContent = 'Not this move. Try again.';
     }
     showMoveButton.hidden = false;
-    board.show(node, { movable: true, arrow: arrowShown && expectedMove().move });
+    board.show(node, { movable: true, arrow: arrowShown && expected.move });
   }
 
   // Draws an arrow for the move to play; the user still plays it.
@@ -104,23 +105,23 @@ export function renderDrill(root, opening, tree) {
     board.show(node, { movable: true, arrow: expectedMove().move });
   }
 
+  // A finished line is saved as done, so that an app restarted in the pause goes on to the next.
   function endLine() {
     board.show(node);
     if (madeMistake) linesWithMistakes++;
+    lineIndex++;
+    savePageState({ line: lineIndex, mistakes: linesWithMistakes });
     status.textContent = 'Line complete';
     const delay = node.comment ? NEXT_LINE_AFTER_COMMENT_MS : NEXT_LINE_DELAY_MS;
-    timer = setTimeout(() => {
-      lineIndex++;
-      if (lineIndex < drillLines.length) startLine();
-      else showSummary();
-    }, delay);
+    timer = setTimeout(lineIndex < drillLines.length ? startLine : showSummary, delay);
   }
 
   function showSummary() {
-    savePageState({ line: drillLines.length, mistakes: linesWithMistakes });
     title.textContent = 'Training complete';
+    board?.destroy();
+    board = null;
     boardArea.remove();
-    panel.replaceChildren(
+    scrollBox.replaceChildren(
       h(
         'div.summary',
         {},
@@ -135,6 +136,6 @@ export function renderDrill(root, opening, tree) {
   else showSummary();
   return () => {
     clearTimeout(timer);
-    board.destroy();
+    board?.destroy();
   };
 }

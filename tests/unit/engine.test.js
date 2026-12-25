@@ -213,14 +213,14 @@ describe('moving on', () => {
     analyse(START);
 
     engine.quit();
-    store.saveEngineSettings({ depth: 14, lines: 1, memory: 64 });
+    store.saveEngineSettings({ depth: 14, lines: 1, memory: 256 });
     analyse(START);
 
     const [first, second] = stockfish.workers;
     expect(first.terminated).toBe(true);
     expect(second.received).toEqual([
       'uci',
-      'setoption name Hash value 64',
+      'setoption name Hash value 256',
       'setoption name MultiPV value 1',
       'isready',
       `position fen ${START}`,
@@ -281,6 +281,22 @@ describe('the same position again', () => {
 
     expect(stockfish.workers).toHaveLength(2);
     expect(stockfish.worker.received.slice(-2)).toEqual(SEARCH_START);
+  });
+
+  test('searches it again when asked for while its search is being stopped', async () => {
+    analyse(START);
+    stockfish.say(info(5, { cp: 30, pv: 'e2e4' }));
+    analyse(AFTER_E4); // stops the search of the start position
+
+    const again = analyse(START);
+    newCommands();
+    stockfish.say('bestmove e2e4');
+
+    expect(newCommands()).toEqual(SEARCH_START);
+    expect(again).toEqual([]);
+    stockfish.say(info(1, { cp: 20, pv: 'd2d4' }));
+    await nextFrame();
+    expect(again).toEqual([[{ depth: 1, cp: 20, pv: ['d2d4'] }]]);
   });
 
   test('searches it again when its last search was stopped before the end', () => {

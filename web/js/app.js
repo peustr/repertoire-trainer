@@ -9,7 +9,6 @@ import { addressedPage, goBack, pageAddress } from './ui.js';
 
 const pages = { opening: renderOpening, drill: renderDrill };
 const app = document.getElementById('app');
-let shownPage = null; // 'library', 'opening' or 'drill'
 let cleanup = null;
 
 // The last opening's move tree, which its opening and drill pages share. An opening's PGN never
@@ -24,15 +23,15 @@ function route() {
   cleanup = null;
   app.replaceChildren();
   const { page, id } = addressedPage();
-  // Any other address is the library's. (Object.hasOwn leaves out names such as "constructor",
-  // which every object has.)
-  if (!Object.hasOwn(pages, page)) {
+  if (!page) {
     show('library', renderLibrary);
     return;
   }
-  const opening = store.opening(id);
+  // Any other address is replaced with the library's. (Object.hasOwn leaves out names such as
+  // "constructor", which every object has.)
+  const opening = Object.hasOwn(pages, page) && store.opening(id);
   if (!opening) {
-    location.replace(pageAddress()); // a deleted opening's address
+    location.replace(pageAddress());
     return;
   }
   if (loaded.id !== id) loaded = { id, tree: parseRepertoire(store.pgn(id)) };
@@ -41,7 +40,6 @@ function route() {
 
 // Renders a page into #app, whose class is the page's name, which the styles lay out.
 function show(page, render, ...args) {
-  shownPage = page;
   app.className = page;
   cleanup = render(app, ...args);
 }
@@ -51,7 +49,7 @@ function show(page, render, ...args) {
 window.appBack = () => {
   const dialog = document.querySelector('dialog[open]');
   if (dialog) dialog.close();
-  else if (shownPage !== 'library') goBack();
+  else if (app.className !== 'library') goBack();
   else return false;
   return true;
 };

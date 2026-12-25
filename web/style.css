@@ -1,5 +1,7 @@
 /* Calm, precise and warm, in the dark variant of the palette: paper, sand, bark, ink and flame.
-   Inter throughout; mobile-first, with big touch targets and a full-width board. */
+   Inter throughout; mobile-first, with big touch targets and a full-width board.
+   The font size of Android's settings scales the text, and the lh and ch units with it, but not em
+   (the WebView zooms the text, not em lengths): a size that grows with the text is in lh or ch. */
 @font-face {
   font-family: 'Inter Variable';
   font-style: normal;
@@ -22,8 +24,10 @@
   --flame-text: color-mix(in srgb, var(--flame) 85%, var(--ink)); /* 4.5:1 or more on a card */
   --bad: #f08a7a;
   --wrong-flash: rgba(179, 38, 30, 0.5);
+  /* the board's squares: warm greys that go with the palette, though not mixes of it */
   --sq-light: #ebe5d8;
   --sq-dark: #a49d91;
+  --eval-height: 0px; /* the eval bar's, when it shows (.opening.engine) */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
   --font: 'Inter Variable', 'Inter', system-ui, sans-serif;
   color-scheme: dark;
@@ -45,7 +49,6 @@ body {
 
 body {
   font: 400 15px/1.5 var(--font);
-  -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
 }
@@ -81,6 +84,7 @@ body {
 header {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   min-height: 56px;
@@ -88,25 +92,35 @@ header {
   border-bottom: 1px solid var(--line-soft);
 }
 
+/* The title takes the room the controls on the right (the opening page's Stockfish switch) leave,
+   on up to two lines, hyphenated, so that the header keeps its height; a longer one is cut short.
+   With room for fewer than about five letters, as at a larger font size, the controls move to a
+   second row. (lh, the line's height, grows with Android's font size; em doesn't.) */
 h1 {
-  flex: 1;
+  display: -webkit-box;
+  flex: 1 1 0;
+  min-width: 2.5lh;
   margin: 0 8px;
   overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.01em;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  line-height: 1.3;
+  hyphens: auto;
+  overflow-wrap: break-word; /* a word that can't be hyphenated */
 }
 
-/* Sized in em, so that the tile grows with the knight at a larger font size. */
+/* Sized in lh, which is the font size here (line-height 1), so that the tile grows with the knight
+   at a larger font size. */
 .mark {
   display: inline-grid;
   place-items: center;
-  width: 1.5em;
-  height: 1.5em;
+  width: 1.5lh;
+  height: 1.5lh;
   margin-right: 10px;
-  border-radius: 0.37em;
+  border-radius: 0.37lh;
   background: var(--ink);
   color: var(--flame);
   font-size: 19px;
@@ -233,6 +247,7 @@ button.danger {
   overflow: hidden;
   font-size: 16px;
   font-weight: 650;
+  line-height: 1.35; /* room for the tails of g, j, p, q and y, which overflow: hidden would cut */
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -245,10 +260,11 @@ button.danger {
   white-space: normal;
 }
 
+/* 11px at the default font size, growing with the name (lh, the name's line height, does). */
 .dot {
   display: inline-block;
-  width: 11px;
-  height: 11px;
+  width: 0.51lh;
+  height: 0.51lh;
   margin-right: 8px;
   border: 1px solid var(--line);
   border-radius: 50%;
@@ -259,7 +275,7 @@ button.danger {
 }
 
 .dot.black {
-  background: #111;
+  background: #111; /* black, darker than any colour of the palette, beside the ink of White's */
 }
 
 .empty {
@@ -295,6 +311,13 @@ dialog form,
   gap: 6px;
 }
 
+/* The file button's label wraps rather than overflow, at a large font size on a small phone. */
+.field > button {
+  padding-block: 8px;
+  line-height: 1.2;
+  white-space: normal;
+}
+
 dialog h2 {
   margin: 0;
   font-size: 18px;
@@ -320,6 +343,11 @@ select {
   color: inherit;
   font: inherit;
   user-select: text;
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 
 textarea {
@@ -370,6 +398,7 @@ textarea {
 
 .actions {
   display: flex;
+  flex-wrap: wrap; /* the buttons one under another, at a large font size on a small phone */
   justify-content: flex-end;
   gap: 8px;
   margin-top: 8px;
@@ -404,25 +433,34 @@ textarea {
    (.comment). A row of the scratch line takes 62px with its padding, border and margin
    (.scratch). */
 .opening {
-  --eval-height: 0px;
-  --panel-room: 175px; /* a comment's first two lines, 71px, and two rows of moves, 104px */
-  --panel-least: 118px; /* a row of the scratch line, 62px (or a comment's first line), and a row
-                           of moves, 56px */
+  --engine-lines: 0px; /* the room of Stockfish's lines, when they show (.opening.engine) */
+  /* a comment's first two lines, 71px, and two rows of moves, 104px */
+  --panel-room: calc(175px + var(--engine-lines));
+  /* a row of the scratch line, 62px (or a comment's first line), and a row of moves, 56px */
+  --panel-least: calc(118px + var(--engine-lines));
+  /* Stockfish's lines: text of this size, in rows of a line of this height with this much padding
+     and border (.engine-lines) */
+  --engine-font-size: 13px;
+  --engine-line-height: 1.4;
+  --engine-row-padding: 4px;
 }
 
 /* Stockfish's lines take a row each (--rows, set by opening.js), with their box's border and
-   margin (.engine-lines). */
+   margin, 10px (.engine-lines). */
 .opening.engine {
   --eval-height: 8px;
-  --engine-lines: calc(var(--rows) * (1.4 * 13px + 4px) + 10px);
-  --panel-room: calc(175px + var(--engine-lines));
-  --panel-least: calc(118px + var(--engine-lines));
+  --engine-lines: calc(
+    var(--rows) *
+      (var(--engine-line-height) * var(--engine-font-size) + var(--engine-row-padding)) + 10px
+  );
 }
 
+/* The panel's padding is 20px (.scroll); a two-line status, such as "… belongs to another of your
+   lines …", takes 65px with its margins (.status), "Show move" 58px (.show-move), and a two-line
+   comment 71px (.comment). */
 .drill {
-  --eval-height: 0px;
-  --panel-room: 184px; /* the status, 50px, "Show move", 58px, and a two-line comment, 76px */
-  --panel-least: 118px; /* the status and "Show move", with the panel's padding */
+  --panel-room: 214px; /* the padding, the status, "Show move" and the comment */
+  --panel-least: 143px; /* the padding, the status and "Show move" */
 }
 
 .board-area {
@@ -465,9 +503,11 @@ cg-board square.selected {
   background-color: color-mix(in srgb, var(--flame) 45%, transparent);
 }
 
+/* Where the selected piece can go: a dot, or a ring round a piece it can take, dark enough to show
+   on a dark square (a contrast of about 2:1 there, 2.6:1 on a light square). */
 cg-board square.move-dest {
   background: radial-gradient(
-    color-mix(in srgb, var(--sand) 40%, transparent) 18%,
+    color-mix(in srgb, var(--paper) 45%, transparent) 18%,
     transparent 19%
   );
 }
@@ -476,7 +516,7 @@ cg-board square.oc.move-dest {
   background: radial-gradient(
     transparent 0%,
     transparent 78%,
-    color-mix(in srgb, var(--sand) 35%, transparent) 79%
+    color-mix(in srgb, var(--paper) 45%, transparent) 79%
   );
 }
 
@@ -491,7 +531,8 @@ cg-board square.check {
 
 /* The coordinates go inside the board's edge squares, over the pieces: a rank's number at the top
    left of its square, a file's letter at the bottom right. Chessground's base style puts them
-   under the pieces and partly outside the board. */
+   under the pieces and partly outside the board. (It also writes the letters as capitals, which
+   stays.) */
 .cg-wrap coords {
   z-index: 2; /* as the pieces, and after them in the page, so drawn over them */
   color: var(--paper);
@@ -570,7 +611,8 @@ cg-board square.check {
 
 .comment {
   flex-shrink: 0;
-  max-height: 6.8em;
+  /* 3½ lines with the padding and border: the line cut through shows that the box scrolls */
+  max-height: calc(3.5lh + 18px);
   margin: 0 0 8px;
   padding: 8px 12px;
   overflow-y: auto;
@@ -580,10 +622,18 @@ cg-board square.check {
   color: var(--muted);
   font-size: 14px;
   line-height: 1.6;
+  white-space: pre-line; /* each comment on a line of its own (joinComments in chess.js) */
 }
 
 .comment:empty {
   display: none;
+}
+
+.header-controls {
+  display: flex;
+  align-items: center;
+  margin-left: auto; /* on the right of its row, also on a second row */
+  gap: 4px;
 }
 
 .switch {
@@ -633,18 +683,19 @@ cg-board square.check {
 }
 
 /* A row for each line that Stockfish is set to show (--rows, set by opening.js), whether or not it
-   has arrived. A row fits a line of 1.4em with its padding and border, and a little to spare; the
+   has arrived. A row fits a line (1lh) with its padding and border, and a little to spare; the
    panel's room counts it (.opening.engine). The column is as wide as the box, so that a long line
    is cut short (.pv) rather than widening it. */
 .engine-lines {
   display: grid;
-  grid-template-rows: repeat(var(--rows), calc(1.4em + 4px));
+  grid-template-rows: repeat(var(--rows), calc(1lh + var(--engine-row-padding)));
   grid-template-columns: minmax(0, 1fr);
   margin-bottom: 8px;
   border: 1px solid var(--line-soft);
   border-radius: 8px;
   background: var(--card);
-  font-size: 13px;
+  font-size: var(--engine-font-size);
+  line-height: var(--engine-line-height);
 }
 
 .engine-lines:empty {
@@ -655,7 +706,6 @@ cg-board square.check {
 .line {
   margin: 0;
   padding: 1px 10px;
-  line-height: 1.4;
   white-space: nowrap;
 }
 
@@ -670,7 +720,7 @@ cg-board square.check {
 }
 
 .score {
-  min-width: 3.4em;
+  min-width: 5.4ch;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
@@ -766,7 +816,7 @@ cg-board square.check {
 /* Drill */
 
 .status {
-  min-height: 1.5em;
+  min-height: 1lh;
   margin: 4px 0 10px;
   font-size: 17px;
   font-weight: 650;
