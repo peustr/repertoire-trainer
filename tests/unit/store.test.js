@@ -102,16 +102,14 @@ test('has no Stockfish settings until they are saved, then the saved ones', () =
   expect(store.engineSettings()).toEqual({ depth: 16, lines: 2, memory: 64 });
 });
 
-test('reads and writes the keys and fields that store.js documents, which updates rely on', () => {
+// The fields of an opening are read by the library (library.test.js, "shows each opening saved").
+test('reads and writes the keys that store.js documents, which updates rely on', () => {
   const italian = { id: 'a1', name: 'Italian', colour: 'white', lineCount: 2 };
-  localStorage.setItem(
-    'openings',
-    JSON.stringify([{ ...italian, illegalMoveCount: 1, skippedGameCount: 0 }]),
-  );
+  localStorage.setItem('openings', JSON.stringify([italian]));
   localStorage.setItem('pgn:a1', ITALIAN_PGN);
   localStorage.setItem('engine', JSON.stringify({ depth: 16, lines: 2, memory: 64 }));
 
-  expect(store.opening('a1')).toEqual({ ...italian, illegalMoveCount: 1, skippedGameCount: 0 });
+  expect(store.opening('a1')).toEqual(italian);
   expect(store.pgn('a1')).toBe(ITALIAN_PGN);
   expect(store.engineSettings()).toEqual({ depth: 16, lines: 2, memory: 64 });
 

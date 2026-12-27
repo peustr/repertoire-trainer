@@ -21,7 +21,8 @@ import {
 } from './helpers/board.js';
 import { contrast, over, rgbOf } from './helpers/colours.js';
 import { nextFrame } from './helpers/frame.js';
-import { doubleText, setWindowSize } from './helpers/pages.js';
+import { freshCopy } from './helpers/modules.js';
+import { doubleText, secondTap, setWindowSize, tap } from './helpers/pages.js';
 import { START } from './helpers/positions.js';
 
 // 1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#
@@ -36,6 +37,15 @@ describe('dialogs', () => {
 
     expect(dialog.returnValue).toBe('yes');
     await expect.poll(() => dialog.isConnected).toBe(false);
+  });
+
+  // Android's long press selects a word, as a double click does.
+  test('selects no text in a dialog outside its fields', async () => {
+    confirmDialog('Delete “Italian”? This can’t be undone.', 'Delete');
+
+    await userEvent.dblClick(page.getByText('Delete “Italian”? This can’t be undone.'));
+
+    expect(getSelection().toString()).toBe('');
   });
 
   test('confirmDialog fits its buttons at the largest font size on a small phone', async () => {
@@ -75,6 +85,49 @@ describe('dialogs', () => {
     await answer();
 
     await expect(answered).resolves.toBe(confirmed);
+  });
+});
+
+describe('double taps', () => {
+  // A button under the dialogs that counts its taps.
+  const buttonUnder = () => {
+    const tapped = vi.fn();
+    document.body.append(h('button', { onclick: tapped }, 'Under'));
+    return tapped;
+  };
+
+  // Android counts the taps of a quick burst up to three.
+  test('ignores the second and third taps of a triple tap that closed a dialog', async () => {
+    const tapped = buttonUnder();
+    openDialog(h('button', { value: 'ok' }, 'OK'));
+
+    await userEvent.click(page.getByRole('button', { name: 'OK' }));
+    await expect.poll(() => document.querySelector('dialog')).toBeNull();
+    secondTap(page.getByRole('button', { name: 'Under' }).element());
+    tap(page.getByRole('button', { name: 'Under' }).element(), 3);
+
+    expect(tapped).not.toHaveBeenCalled();
+  });
+
+  test('lets a double tap through when no dialog opened or closed', async () => {
+    const tapped = buttonUnder();
+
+    await userEvent.click(page.getByRole('button', { name: 'Under' }));
+    secondTap(page.getByRole('button', { name: 'Under' }).element());
+
+    expect(tapped).toHaveBeenCalledTimes(2);
+  });
+
+  // After Android restores the app, Back loads the page before it anew, and the second tap of a
+  // double tap on Back reaches that page.
+  test('ignores the second tap of a double tap on a page loaded anew', async () => {
+    const tapped = buttonUnder();
+    await userEvent.click(page.getByRole('button', { name: 'Under' }));
+
+    await freshCopy('ui.js'); // as the new page loads it
+    secondTap(page.getByRole('button', { name: 'Under' }).element());
+
+    expect(tapped).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -234,6 +287,17 @@ describe('the board', () => {
 
     board.show({ fen: START });
     await expect.poll(() => arrows(el)).toEqual([]);
+  });
+
+  test('draws its arrow in flame, the colour of the other highlights', async () => {
+    const { el, board } = boardOnPage();
+
+    board.show({ fen: START }, { arrow: ['g1', 'f3'] });
+
+    const flame = getComputedStyle(document.documentElement).getPropertyValue('--flame');
+    await expect
+      .poll(() => el.querySelector('svg.cg-shapes line')?.getAttribute('stroke'))
+      .toBe(flame);
   });
 
   test('restarts the red flash when it flashes again before the last flash ends', async () => {

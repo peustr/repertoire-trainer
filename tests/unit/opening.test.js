@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import * as engine from '../../web/js/engine.js';
 import * as store from '../../web/js/store.js';
-import { pageState } from '../../web/js/ui.js';
+import { askGestureZones, pageState } from '../../web/js/ui.js';
 import {
   expectPosition,
   isFlipped,
@@ -43,9 +43,11 @@ beforeEach(async () => {
   ({ renderOpening } = await freshCopy('opening.js'));
 });
 
-// Restarts opening.js as Android restarting the app does: the page's history entry is kept, and
-// the module starts anew.
+// Restarts opening.js as Android restarting the app does: the page's history entry is kept, the
+// session's storage goes with the WebView, which the activity makes anew, and the module starts
+// anew.
 async function restart() {
+  sessionStorage.clear();
   ({ renderOpening } = await freshCopy('opening.js'));
 }
 
@@ -109,6 +111,24 @@ function colourOf(value) {
   return colour;
 }
 
+// Android's largest font size doubles every text size of the page.
+function doubleAllText() {
+  for (const [selector, size] of [
+    ['body', 15],
+    ['h1', 18],
+    ['.switch', 13.5],
+    ['button', 15],
+    ['.moves', 15],
+    ['.variation', 14],
+    ['.caption', 11.5],
+    ['.comment', 14],
+    ['.engine-lines', 13],
+    ['.depth', 12],
+  ]) {
+    doubleText(selector, size);
+  }
+}
+
 // Opens the opening on 1. e4, whose comment is "King pawn" in ITALIAN, in a window of the given
 // size, with Stockfish on or off and set to show `lines` lines.
 async function showInWindow(width, height, engineOn, lines, pgn = ITALIAN) {
@@ -121,8 +141,8 @@ async function showInWindow(width, height, engineOn, lines, pgn = ITALIAN) {
 // Opens the opening on 1. e4 in a window of the given size, as showInWindow() does, and plays 13
 // moves of knights going out and back, which aren't in the PGN and take more rows than the scratch
 // line shows. Returns the last one.
-async function exploreInWindow(width, height, engineOn, lines) {
-  const { boardEl } = await showInWindow(width, height, engineOn, lines);
+async function exploreInWindow(width, height, engineOn, lines, pgn = ITALIAN) {
+  const { boardEl } = await showInWindow(width, height, engineOn, lines, pgn);
   const knightMoves = [
     ['g8', 'f6'],
     ['g1', 'f3'],
@@ -205,12 +225,44 @@ describe('moving through the opening', () => {
     expect(activeMove()).toBe('3.Bc4');
   });
 
+  test('marks the last move on the board, and none at the start', async () => {
+    const { boardEl } = showOpening();
+    await button('Next move').click();
+    expect(squaresMarked(boardEl, 'last-move')).toEqual(['e2', 'e4']);
+
+    await button('Previous move').click();
+
+    expect(squaresMarked(boardEl, 'last-move')).toEqual([]);
+  });
+
+  test('hides the comment box on a move without a comment, and on a scratch move', async () => {
+    const { boardEl } = showOpening();
+    const commentShown = () => document.querySelector('.comment').checkVisibility();
+
+    await tapMove('e5');
+    expect(commentShown()).toBe(false);
+    await tapMove('1.e4');
+    expect(commentShown()).toBe(true);
+    await playMove(boardEl, 'd7', 'd5');
+    expect(commentShown()).toBe(false);
+  });
+
   test("shows each game's comment on a move on a line of its own", async () => {
     showOpening(pgnOf('1. e4 {Best by test} *', '1. e4 {Popular} *'));
 
     await button('Next move').click();
 
     expect(comment()).toBe('Best by test\nPopular');
+  });
+
+  test('wraps a long link in a comment inside its box on a small phone', async () => {
+    await setWindowSize(360, 780);
+    showOpening('1. e4 {Explained in https://lichess.org/study/9bJfGq2W/xY3kLm8PqR7sT2uV#14} *');
+
+    await button('Next move').click();
+
+    const box = document.querySelector('.comment');
+    expect(box.scrollWidth).toBeLessThanOrEqual(box.clientWidth);
   });
 
   test('starts a new comment at its top, but keeps the scroll of one that stays', async () => {
@@ -433,7 +485,85 @@ describe('exploring moves that are not in the PGN', () => {
   });
 });
 
+describe('the back gesture', () => {
+  // MainActivity tells the page how far Android's back gesture reaches in from each side of the
+  // window (appGestureZones()). The page is at most 520px wide, in the middle: on a wider screen
+  // the zones reach less of the board, or none of it.
+  test.each([412, 560, 800])(
+    "keeps the board clear of the back gesture's zones, narrowed only by their reach, %ipx wide",
+    async width => {
+      await setWindowSize(width, 915);
+      const { boardEl } = showOpening();
+      const widthWithoutZones = boardEl.getBoundingClientRect().width;
+
+      window.appGestureZones(30, 30);
+      onTestFinished(() => window.appGestureZones(0, 0));
+
+      const box = boardEl.getBoundingClientRect();
+      expect(box.left).toBeGreaterThanOrEqual(30);
+      expect(box.right).toBeLessThanOrEqual(innerWidth - 30);
+      expect(box.width).toBeCloseTo(Math.min(widthWithoutZones, innerWidth - 60), 0);
+      expect(box.width).toBeCloseTo(box.height, 0);
+    },
+  );
+
+  // As the page starts, it asks the activity, through the object the activity adds to it.
+  test('lays the board out clear of the zones that the activity gives as the page starts', () => {
+    window.android = { gestureZones: () => '[30, 20]' };
+    onTestFinished(() => {
+      delete window.android;
+      window.appGestureZones(0, 0);
+    });
+
+    askGestureZones();
+    const { boardEl } = showOpening();
+
+    const box = boardEl.getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(30);
+    expect(box.right).toBeLessThanOrEqual(innerWidth - 20);
+  });
+
+  test('gives the board the whole width in a desktop browser, which has no such zones', () => {
+    askGestureZones();
+    const { boardEl } = showOpening();
+
+    const box = boardEl.getBoundingClientRect();
+    expect(box.left).toBeCloseTo(0, 0);
+    expect(box.right).toBeCloseTo(innerWidth, 0);
+  });
+});
+
 describe('short windows', () => {
+  test("shows a kept scratch line's moves on the PGN move, at the largest font size", async () => {
+    doubleAllText();
+    await exploreInWindow(360, 780, true, 3, `1. e4 {${'A plan to remember. '.repeat(12)}} e5 *`);
+
+    for (let i = 0; i < 13; i++) await button('Previous move').click();
+
+    const scratch = document.querySelector('.scratch');
+    expect(isInView(scratch, scratch.querySelector('button'))).toBe(true);
+  });
+
+  // Where even the smallest board and panel don't fit, the page scrolls.
+  test.each([
+    [320, 568],
+    [412, 560],
+  ])(
+    'keeps the scratch move on the board in the window, which scrolls, at %ix%i',
+    async (...size) => {
+      await exploreInWindow(...size, true, 5);
+
+      await button('Previous move').click();
+      await button('Next move').click();
+
+      const active = document.querySelector('.scratch .active');
+      expect(active.textContent).toBe('Nf6');
+      const { top, bottom } = active.getBoundingClientRect();
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(bottom).toBeLessThanOrEqual(innerHeight);
+    },
+  );
+
   // Whether the first line of the comment shows in its box, and the box in the panel.
   function commentShows() {
     const info = document.querySelector('.info').getBoundingClientRect();
@@ -492,9 +622,23 @@ describe('short windows', () => {
     expect(comment.scrollHeight <= comment.clientHeight).toBe(wholeComment);
   });
 
-  test('scrolls the page in a window too short for the smallest board and panel', async () => {
-    await showInWindow(412, 430, false, 3);
+  // Stockfish's lines take room from the scratch line, but the page stays where it is, as the
+  // finger is on the switch.
+  test('leaves the page where it is when Stockfish is switched on', async () => {
+    await exploreInWindow(320, 568, false, 5);
+    const app = document.querySelector('#app');
+    const scrolled = app.scrollTop;
 
+    await stockfishSwitch().click();
+    await nextFrame();
+
+    expect(app.scrollTop).toBe(scrolled);
+  });
+
+  test('scrolls the page in a window too short for the smallest board and panel', async () => {
+    const { boardEl } = await showInWindow(412, 430, false, 3);
+
+    expect(boardEl.getBoundingClientRect().width).toBeCloseTo(240, 0); // the smallest board
     expect(pageScrolls()).toBe(true);
     await userEvent.wheel(document.querySelector('#app'), { delta: { y: innerHeight } });
     await nextFrame();
@@ -519,19 +663,7 @@ describe('short windows', () => {
     [5, 412, 850, true],
   ])('fits the page, with %i Stockfish lines, in %ix%i; largest font size: %s', async (...args) => {
     const [lines, width, height, largestFont] = args;
-    if (largestFont) {
-      for (const [selector, size] of [
-        ['body', 15],
-        ['h1', 18],
-        ['.switch', 13.5],
-        ['button', 15],
-        ['.comment', 14],
-        ['.engine-lines', 13],
-        ['.depth', 12],
-      ]) {
-        doubleText(selector, size);
-      }
-    }
+    if (largestFont) doubleAllText();
     await showInWindow(width, height, true, lines);
 
     expect(pageScrolls()).toBe(false);
@@ -550,7 +682,7 @@ describe('the header', () => {
   // the font sizes are set instead, which in a browser scales em too, as Android doesn't
   // (style.css); the activity tests check the page at Android's largest size (MainActivityTest.kt).
   test.each([
-    [1.3, 360],
+    [1.3, 320],
     [2, 390],
   ])('keeps the name on one line at %sx the font size, %spx wide', async (scale, width) => {
     const largerText = document.head.appendChild(document.createElement('style'));
@@ -604,6 +736,22 @@ describe('reopening', () => {
     await expectPosition(boardEl, nodeAt(tree, 'e4 e5'));
     await expect.element(stockfishSwitch()).toBeChecked();
     expect(stockfish.worker.received).toContain(`position fen ${nodeAt(tree, 'e4 e5').fen}`);
+  });
+
+  // After Android restores the app's pages, Back loads the page anew on the library's entry,
+  // which holds what was remembered when the library last showed.
+  test('reopens where it was left, Stockfish as it was, on Back from a restored page', async () => {
+    const first = showOpening();
+    await stockfishSwitch().click();
+    await tapMove('3.Bc4');
+    first.leave();
+
+    history.replaceState({ remembered: { engine: false, at: {} } }, '');
+    ({ renderOpening } = await freshCopy('opening.js'));
+    showOpening();
+
+    expect(activeMove()).toBe('3.Bc4');
+    await expect.element(stockfishSwitch()).toBeChecked();
   });
 
   test('reopens on the last move shown, Stockfish as it was, after Android restarts', async () => {
@@ -665,6 +813,24 @@ describe('reopening', () => {
     expect(activeMove()).toBe('e5');
   });
 
+  test('leaves the move list where it is while the move on the board is in view', async () => {
+    showOpening(KNIGHT_SHUFFLE);
+    moveListBox().scrollTop = 3 * 48; // the user scrolled down three rows
+    const box = moveListBox().getBoundingClientRect();
+    const firstShown = [...document.querySelectorAll('button.move')].find(
+      move => move.getBoundingClientRect().top >= box.top,
+    );
+    await userEvent.click(firstShown);
+    const scrolled = moveListBox().scrollTop;
+    const active = () => document.querySelector('.moves .active');
+    const row = active().getBoundingClientRect().top;
+
+    while (active().getBoundingClientRect().top === row) await button('Next move').click();
+
+    expect(isInView(moveListBox(), active())).toBe(true);
+    expect(moveListBox().scrollTop).toBe(scrolled);
+  });
+
   test('scrolls the move list up to the move on the board', async () => {
     showOpening(KNIGHT_SHUFFLE);
     await button('Next move').click();
@@ -690,6 +856,23 @@ describe('reopening', () => {
 describe('Stockfish', () => {
   // The start position's best line by Stockfish, twelve moves long.
   const BEST_LINE = 'e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d4 e5d4 c3d4 c5b4';
+
+  test('fits each line in its row at the largest font size', async () => {
+    doubleAllText();
+    showOpening();
+    await stockfishSwitch().click();
+
+    stockfish.say(
+      info(12, { multipv: 1, cp: 30, pv: BEST_LINE }),
+      info(12, { multipv: 2, cp: 22, pv: 'd2d4' }),
+      info(12, { multipv: 3, cp: 20, pv: 'g1f3' }),
+    );
+
+    await expect.poll(engineLines).toHaveLength(3);
+    for (const line of document.querySelectorAll('.engine-lines .line')) {
+      expect(line.scrollHeight).toBeLessThanOrEqual(line.clientHeight);
+    }
+  });
 
   test('shows its lines and the eval bar while on, and ends when turned off', async () => {
     showOpening();

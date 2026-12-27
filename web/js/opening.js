@@ -28,9 +28,17 @@ import {
 
 // While the app runs, Stockfish stays on or off from one opening to the next, and each opening
 // reopens where it was left: `at` keeps, by opening id, the child indices from the start to the
-// last tree node shown. The opening page saves this in its history entry as it changes, and app.js
-// in each page's as the page opens, so that it comes back after Android restarts the app.
-export const remembered = pageState().remembered || { engine: false, at: {} };
+// last tree node shown. saveRemembered() keeps this in the session's storage, which a page loaded
+// anew while the app runs reads (as Back does from a page that Android restored), and in the
+// page's history entry, which comes back after Android restarts the app. The opening page saves it
+// as it changes, and app.js as each page opens.
+const remembered = JSON.parse(sessionStorage.getItem('remembered')) ||
+  pageState().remembered || { engine: false, at: {} };
+
+export function saveRemembered() {
+  sessionStorage.setItem('remembered', JSON.stringify(remembered));
+  savePageState({ remembered });
+}
 
 const SHOWN_PV_MOVES = 10; // of each Stockfish line, counting each side's move (plies)
 
@@ -162,6 +170,7 @@ export function renderOpening(root, opening, tree) {
   // Shows the node at the cursor: on the board, to Stockfish, in the move lists and in the saved
   // state. Stockfish's lines, the comment and the scratch line come first, so that the move list
   // is scrolled once they have taken their room above it.
+  let shownNode; // the node update() showed last
   function update() {
     const node = line[cursor];
     let treeNode = node; // the node itself, or in a scratch line the PGN move it leaves from
@@ -170,14 +179,15 @@ export function renderOpening(root, opening, tree) {
     showComment(comment, node.comment);
     makeRoomForEngine();
     analyse(node);
-    showScratchLine(node);
+    showScratchLine(node, node !== shownNode);
     markTreeMove(node, treeNode);
     remember(treeNode);
+    shownNode = node;
   }
 
   // Lists the scratch moves of the line, if any, marking the one on the board and keeping it in
-  // view in its box, which scrolls.
-  function showScratchLine(node) {
+  // view in its box, which scrolls; and, if the board has `moved` to it, in the window.
+  function showScratchLine(node, moved) {
     const scratchMoves = line.filter(n => n.scratch);
     scratchBox.replaceChildren();
     if (scratchMoves.length) {
@@ -191,7 +201,13 @@ export function renderOpening(root, opening, tree) {
       });
       scratchBox.append(h('span.caption', {}, 'Not in the PGN'), ...buttons);
     }
-    keepInView(scratchBox, scratchBox.querySelector('.active'));
+    const active = scratchBox.querySelector('.active');
+    // On the move of the PGN that the line leaves, its first move, as the caption takes a row of
+    // its own at a large font size.
+    keepInView(scratchBox, active || scratchBox.querySelector('button'));
+    // On the shortest screens the page itself scrolls. Switching Stockfish on or saving its
+    // settings leaves it where it is, as the finger is on the header.
+    if (moved) active?.scrollIntoView({ block: 'nearest' });
   }
 
   // Marks the node on the board in the move list; in a scratch line, outlines instead the move
@@ -205,13 +221,13 @@ export function renderOpening(root, opening, tree) {
     keepInView(moveListBox, moveButtons.get(treeNode));
   }
 
-  // Keeps the tree node to reopen the opening on, and saves it in the page's history entry with
-  // the rest of `remembered`, Stockfish's state.
+  // Keeps the tree node to reopen the opening on, and saves it with the rest of `remembered`,
+  // Stockfish's state.
   function remember(treeNode) {
     const indices = [];
     for (let n = treeNode; n.parent; n = n.parent) indices.unshift(n.parent.children.indexOf(n));
     remembered.at[opening.id] = indices;
-    savePageState({ remembered });
+    saveRemembered();
   }
 
   // Shows the eval bar while Stockfish is on, and makes room for its lines (style.css): a row for
@@ -227,12 +243,12 @@ export function renderOpening(root, opening, tree) {
       engineLines.replaceChildren();
       return;
     }
-    const end = gameEnd(position(node.fen));
+    const pos = position(node.fen);
+    const end = gameEnd(pos);
     engineLines.replaceChildren(h('p.muted', {}, end || 'Analysing…'));
     if (end) {
       engine.stop();
-      const whiteToMove = node.fen.split(' ')[1] === 'w';
-      evalFill.style.width = end === 'Stalemate' ? '50%' : whiteToMove ? '0%' : '100%';
+      evalFill.style.width = end === 'Stalemate' ? '50%' : pos.turn === 'white' ? '0%' : '100%';
       return;
     }
     engine.analyse(node.fen, found => {

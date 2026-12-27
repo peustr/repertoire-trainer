@@ -228,6 +228,16 @@ describe('moving on', () => {
     ]);
   });
 
+  test('quit() leaves out the lines that arrived in the frame before it', async () => {
+    const updates = analyse(START);
+    stockfish.say(info(7, { cp: 30, pv: 'e2e4' }));
+
+    engine.quit();
+    await nextFrame();
+
+    expect(updates).toEqual([]);
+  });
+
   test('tells the page when Stockfish fails, and starts a new one for the next position', () => {
     const updates = analyse(START);
 
@@ -252,6 +262,24 @@ describe('the same position again', () => {
 
     expect(newCommands()).toEqual([]);
     const found = [{ depth: 10, cp: 25, pv: ['e2e4'] }];
+    expect(during).toEqual([found]);
+    expect(after).toEqual([found]);
+  });
+
+  test('takes a transposition as the same position, during its search or after', () => {
+    // After 1. d4 Nf6 2. c4 e6, and after 1. c4 e6 2. d4 Nf6, whose last move wasn't a pawn's.
+    const QGD = 'rnbqkb1r/pppp1ppp/4pn2/8/2PP4/8/PP2PPPP/RNBQKBNR w KQkq - 0 3';
+    const QGD_FROM_C4 = 'rnbqkb1r/pppp1ppp/4pn2/8/2PP4/8/PP2PPPP/RNBQKBNR w KQkq - 1 3';
+    analyse(QGD);
+    stockfish.say(info(10, { cp: 25, pv: 'g1f3' }));
+    newCommands();
+
+    const during = analyse(QGD_FROM_C4);
+    stockfish.say('bestmove g1f3');
+    const after = analyse(QGD_FROM_C4);
+
+    expect(newCommands()).toEqual([]);
+    const found = [{ depth: 10, cp: 25, pv: ['g1f3'] }];
     expect(during).toEqual([found]);
     expect(after).toEqual([found]);
   });

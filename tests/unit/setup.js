@@ -14,6 +14,7 @@ await document.fonts.load("16px 'Inter Variable'");
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   history.replaceState(null, '', testAddress);
   // The test's stand-ins (fake timers, worker and storage) go once the test's own clean-up is done,
   // such as a page that showPage() frees: Vitest calls onTestFinished() callbacks last first.

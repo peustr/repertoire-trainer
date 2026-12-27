@@ -26,7 +26,7 @@ const NEXT_LINE_AFTER_COMMENT_MS = 2500; // the same, when the line's last move 
 
 export function renderDrill(root, opening, tree) {
   const drillLines = lines(tree);
-  const repertoireMoves = movesByPosition(tree); // position → the SAN of the moves played from it
+  const repertoireMoves = movesByPosition(tree); // position → squares → SAN of the moves from it
 
   // A restarted app takes up the line it was on, from move 1, or the summary.
   let lineIndex = pageState().line || 0;
@@ -70,11 +70,12 @@ export function renderDrill(root, opening, tree) {
     const usersTurn = movedBy(expectedMove()) === opening.colour;
     board.show(node, { movable: usersTurn });
     status.textContent = usersTurn ? 'Your move' : '';
-    if (!usersTurn) timer = setTimeout(() => playMove(expectedMove()), OPPONENT_DELAY_MS);
+    if (!usersTurn) timer = setTimeout(playExpectedMove, OPPONENT_DELAY_MS);
   }
 
-  function playMove(next) {
-    node = next;
+  // Plays the line's next move, the app's or the user's.
+  function playExpectedMove() {
+    node = expectedMove();
     moveIndex++;
     // A comment stays up, labelled with its move, until a later move has one.
     if (node.comment) showComment(comment, `${moveNumber(node.ply)} ${node.san}: ${node.comment}`);
@@ -86,9 +87,9 @@ export function renderDrill(root, opening, tree) {
   function onMove(from, to) {
     const expected = expectedMove();
     const played = boardMove(node.fen, from, to);
-    if (playsMove(expected, played)) return playMove(expected);
-    if (repertoireMoves.get(positionKey(node.fen))?.has(played.san)) {
-      const san = played.san;
+    if (playsMove(expected, played)) return playExpectedMove();
+    const san = repertoireMoves.get(positionKey(node.fen))?.get(played.move.join(''));
+    if (san) {
       status.textContent = `${san} belongs to another of your lines. Play this line’s move.`;
     } else {
       madeMistake = true;

@@ -223,8 +223,9 @@ function showAddDialog(done) {
     showWarning();
   };
 
-  // The file's name, without its extension, is the opening's name unless the user typed another.
-  let fileName = '';
+  // The file's name, without its extension, is the opening's name unless the user typed another:
+  // nameFromFile is the name last taken from a file.
+  let nameFromFile = '';
   const showError = message => (errorBox.textContent = message);
   const load = async file => {
     const thisLoad = ++lastLoad;
@@ -236,8 +237,8 @@ function showAddDialog(done) {
       return;
     }
     pgn.value = text;
-    if (!name.value.trim() || name.value === fileName) {
-      name.value = fileName = file.name.replace(/\.[^.]*$/, '');
+    if (!name.value.trim() || name.value === nameFromFile) {
+      name.value = nameFromFile = file.name.replace(/\.[^.]*$/, '');
       checkName(name);
     }
     pgnChanged();
@@ -339,7 +340,7 @@ function showRenameDialog(opening, done) {
 
 async function showDeleteDialog(opening, done) {
   if (await confirmDialog(`Delete “${opening.name}”? This can’t be undone.`, 'Delete')) {
-    store.deleteOpening(opening.id); // takes room away, so it can't fill the storage (trySaving)
+    store.deleteOpening(opening.id); // frees room, so it can't run out of it as a save can
     done();
   }
 }

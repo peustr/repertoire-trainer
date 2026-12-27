@@ -8,6 +8,7 @@ import android.os.Parcel
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -30,8 +31,9 @@ import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 
 // Hosts the web app, bundled as assets and served from START_URL (ES modules, Web Workers and
-// WebAssembly don't load from file://). The page has two hooks for this activity: window.appBack()
-// for the back button, and window.appOpenFile() for a file picked across a restart.
+// WebAssembly don't load from file://). The page has three hooks for this activity:
+// window.appBack() for the back button, window.appOpenFile() for a file picked across a restart,
+// and window.appGestureZones() for the back gesture's zones, which it also asks for (PageBridge).
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
 
@@ -55,6 +57,13 @@ class MainActivity : ComponentActivity() {
     // the page's process has ended with the app on screen, or when the state is too large to save,
     // so that the page starts afresh.
     private var pageState: Bundle? = null
+
+    // How far Android's back gesture reaches in from each side beyond the system bars, in the
+    // page's CSS pixels: 0 with button navigation. The board keeps clear of it (see style.css). The
+    // page reads it on a thread of WebView's own (PageBridge).
+    @Volatile private var gestureLeft = 0f
+
+    @Volatile private var gestureRight = 0f
 
     // The PGN picker accepts any file type, because Android often doesn't recognise .pgn. If
     // Android restarted the app, or ended the page's process, while the picker was open, the page
@@ -86,15 +95,26 @@ class MainActivity : ComponentActivity() {
                 setBackgroundColor(Color.TRANSPARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                // The WebView opens no content:// address. Only an address that the activity
+                // loads could be one, as a web page can't load them: a file picked reaches the
+                // page through its file input, or as data (appOpenFile).
+                settings.allowContentAccess = false
                 webViewClient = PageClient()
                 webChromeClient = FilePickerClient()
+                addJavascriptInterface(PageBridge(), "android")
             }
 
-        // Keep the page clear of the status bar, navigation bar, display cutout and keyboard.
+        // Keep the page clear of the status bar, navigation bar, display cutout and keyboard, and
+        // tell it how far the back gesture reaches in beyond them.
         val root = FrameLayout(this).apply { addView(web) }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(INSET_TYPES)
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val gestures = insets.getInsets(WindowInsetsCompat.Type.systemGestures())
+            val density = resources.displayMetrics.density
+            gestureLeft = maxOf(gestures.left - bars.left, 0) / density
+            gestureRight = maxOf(gestures.right - bars.right, 0) / density
+            if (!pageProcessGone) showGestureZones()
             WindowInsetsCompat.CONSUMED
         }
         setContentView(root)
@@ -119,6 +139,12 @@ class MainActivity : ComponentActivity() {
         pageState = savedInstanceState?.getBundle(PAGE_STATE)
         fileForReloadedPage = savedInstanceState?.let {
             BundleCompat.getParcelable(it, PICKED_FILE, Uri::class.java)
+        }
+        // The restored page can start before the new insets come: it starts with the back gesture's
+        // zones as they were.
+        savedInstanceState?.getFloatArray(GESTURE_ZONES)?.let { (left, right) ->
+            gestureLeft = left
+            gestureRight = right
         }
         if (pageState?.let { web.restoreState(it) } == null) {
             web.loadUrl(START_URL)
@@ -154,6 +180,7 @@ class MainActivity : ComponentActivity() {
         }
         outState.putBundle(PAGE_STATE, pageState)
         outState.putParcelable(PICKED_FILE, fileForReloadedPage)
+        outState.putFloatArray(GESTURE_ZONES, floatArrayOf(gestureLeft, gestureRight))
     }
 
     // Ends the page and its process, Stockfish included, rather than leaving them to Android.
@@ -211,6 +238,20 @@ class MainActivity : ComponentActivity() {
             if (it.moveToFirst()) it.getString(0) else null
         }
     }.getOrNull()
+
+    // Tells the page how far the back gesture reaches in from each side. A page that hasn't
+    // started yet asks as it starts (PageBridge).
+    private fun showGestureZones() =
+        web.evaluateJavascript("window.appGestureZones?.($gestureLeft, $gestureRight)", null)
+
+    // What the page asks the activity (app.js), on a thread of WebView's own.
+    private inner class PageBridge {
+        // How far the back gesture reaches in from each side, as JSON: the page asks as it starts,
+        // as one can start before the activity can tell it (after a restart, or on Back to a page
+        // Android restored, which loads anew).
+        @JavascriptInterface
+        fun gestureZones() = "[$gestureLeft, $gestureRight]"
+    }
 
     private inner class PageClient : WebViewClient() {
         private val assetLoader =
@@ -273,6 +314,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val PAGE_STATE = "page"
         private const val PICKED_FILE = "file"
+        private const val GESTURE_ZONES = "gestures"
         private const val MAX_FILE_BYTES = 5 * 1024 * 1024 // the most the page takes (library.js)
 
         // Android ends an app whose saved state is too large to send to the system, as one of

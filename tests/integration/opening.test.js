@@ -33,8 +33,12 @@ const activeMove = page => page.locator('.active');
 const stockfishSwitch = page => page.locator('label.switch');
 const engineLines = page => page.locator('.engine-lines .line');
 // Restarts the app as Android may while it is out of sight, which a reload stands in for: the
-// page's history entry is kept, and everything else starts anew.
-const restartApp = page => page.reload();
+// page's history entry is kept, and everything else starts anew. A reload keeps the tab's session
+// storage, which a restarted app's new WebView starts without.
+const restartApp = async page => {
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload();
+};
 // How long the real Stockfish may take to start and reach its first lines, on a slow CI machine.
 // The tests that wait for it are marked slow, which gives them three times Playwright's 30 s.
 const SEARCH_TIME = { timeout: 30_000 };

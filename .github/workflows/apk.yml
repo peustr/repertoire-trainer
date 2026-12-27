@@ -14,7 +14,7 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 30 # a run takes about 3 minutes
+    timeout-minutes: 30 # a run takes about 2 minutes
     # A newer push cancels this job of an older run. (Not set for the whole workflow, as that would
     # cancel the release job too.) A re-run waits instead: re-running an older run's failed jobs
     # doesn't cancel a newer run's.
@@ -50,7 +50,8 @@ jobs:
         run: npm run test:integration
 
       # Playwright's trace of each failed integration test, and Vitest's screenshots of failed unit
-      # tests, to download from the run's page.
+      # tests, to download from the run's page. Vitest's folder starts with a dot, which
+      # upload-artifact otherwise leaves out.
       - name: Keep what the failed tests left
         if: failure()
         uses: actions/upload-artifact@v7
@@ -59,6 +60,7 @@ jobs:
           path: |
             test-results/
             .vitest/
+          include-hidden-files: true
           if-no-files-found: ignore
 
       - uses: actions/setup-java@v6
@@ -91,7 +93,7 @@ jobs:
   # The activity's tests (android/app/src/androidTest), on an Android emulator.
   activity-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 30 # a run takes about 5 minutes
+    timeout-minutes: 30 # a run takes about 4 minutes
     concurrency: # as the apk job's
       group: activity-tests
       cancel-in-progress: ${{ github.run_attempt == 1 }}
@@ -134,20 +136,35 @@ jobs:
 
       # Creates the emulator, boots it from the start, and runs the tests. Pinned to a commit (that
       # of v2.38.0) rather than a tag, which its owner, a third party, could move to other code.
-      # API 37.0 is the version the app targets (android/app/build.gradle.kts). -no-metrics turns
-      # off the usage data the emulator sends Google, which it otherwise warns about and says a
-      # later version will stop and ask about. With -no-snapshot-save the emulator saves no snapshot
-      # as it closes, which no run would use.
+      # API 37.0 is the version the app targets (android/app/build.gradle.kts). A phone's profile
+      # (Pixel 6: 1080x2400 at 420 dpi) gives it a navigation bar, which the tests of the back
+      # gesture need; the emulator's default has hardware keys instead. -no-metrics turns off the
+      # usage data the emulator sends Google, which it otherwise warns about and says a later
+      # version will stop and ask about. With -no-snapshot-save the emulator saves no snapshot as it
+      # closes, which no run would use.
       - name: Run the activity's tests on an emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: '37.0'
           arch: x86_64
           target: google_apis
+          profile: pixel_6
           emulator-options: >-
             -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -camera-back none -no-metrics
           script: cd android && ./gradlew --no-daemon connectedCheck
+
+      # The report of the failed tests, with the reason for each, and the emulator's log during
+      # each test, to download from the run's page.
+      - name: Keep what the failed tests left
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: activity-test-results
+          path: |
+            android/app/build/reports/androidTests/connected/
+            android/app/build/outputs/androidTest-results/connected/
+          if-no-files-found: ignore
 
   release:
     needs: [apk, activity-tests]

@@ -1,7 +1,7 @@
 // Showing a page of the app (library, opening or drill) as app.js does: in #app, with the page's
 // name as its class, which the styles lay out.
 import { onTestFinished } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, server } from 'vitest/browser';
 import { parseRepertoire } from '../../../web/js/chess.js';
 
 // Renders a page into a new #app. When the test finishes, or when the returned leave() is called
@@ -32,10 +32,11 @@ export const openingOf = (pgn, colour = 'white') => [
   parseRepertoire(pgn),
 ];
 
-// Gives the window a size for the rest of the test.
+// Gives the window a size for the rest of the test, then the size vitest.config.js sets.
 export async function setWindowSize(width, height) {
   await page.viewport(width, height);
-  onTestFinished(() => page.viewport(390, 844)); // the size vitest.config.js sets
+  const { viewport } = server.config.browser;
+  onTestFinished(() => page.viewport(viewport.width, viewport.height));
 }
 
 // Doubles the text of the elements `selector` matches, as Android's largest font size does. (On
@@ -47,3 +48,8 @@ export const doubleText = (selector, size) => {
 };
 
 export const button = name => page.getByRole('button', { name, exact: true });
+
+// A tap, as the click it makes at once: its detail counts the taps of a double tap.
+export const tap = (element, detail = 1) =>
+  element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+export const secondTap = element => tap(element, 2);

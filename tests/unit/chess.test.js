@@ -105,6 +105,19 @@ describe('parseRepertoire', () => {
     expect(nodeAt(merged, 'e4').comment).toBe('Best by test.');
   });
 
+  test('leaves out a command broken over two lines, keeping the words around it apart', () => {
+    // ChessBase wraps its long evaluation profiles over lines.
+    const tree = parseRepertoire('1. e4 {Aim[%cal Gc4f7]at f7 [%evp 0,14,20,\n18,25]} *');
+
+    expect(nodeAt(tree, 'e4').comment).toBe('Aim at f7');
+  });
+
+  test("puts the comment before a variation's first move ahead of the one after it", () => {
+    const tree = parseRepertoire('1. e4 ({Or} 1. d4 {Queen pawn}) *');
+
+    expect(nodeAt(tree, 'd4').comment).toBe('Or\nQueen pawn');
+  });
+
   test('gives each line the introductions of the games whose moves it goes through', () => {
     const introductionOf = (pgn, moves) => nodeAt(parseRepertoire(pgn), moves).introduction;
 
@@ -161,6 +174,8 @@ describe('parseRepertoire', () => {
     );
 
     expect(nodeAt(tree, 'e4 e5 Nf3').glyphs).toEqual(['!', '⩲', 'N']);
+    // The only move (□) rates the move too.
+    expect(nodeAt(parseRepertoire('1. e4 $7 $1 *'), 'e4').glyphs).toEqual(['□']);
   });
 
   test("reads castling written with letters or zeros as one move, recorded as the king's", () => {
@@ -325,14 +340,24 @@ test('summarize counts the lines and what the PGN left out', () => {
   expect(summarize(tree)).toEqual({ lineCount: 3, illegalMoveCount: 1, skippedGameCount: 1 });
 });
 
-test('movesByPosition gathers the moves played from each position, across move orders', () => {
+test("movesByPosition gathers each position's moves by their squares, across move orders", () => {
   const tree = parseRepertoire(pgnOf('1. d4 Nf6 2. c4 e6 3. Nc3 *', '1. c4 e6 2. d4 Nf6 3. Nf3 *'));
 
   const moves = movesByPosition(tree);
 
-  expect(moves.get(positionKey(tree.fen))).toEqual(new Set(['d4', 'c4']));
+  expect(moves.get(positionKey(tree.fen))).toEqual(
+    new Map([
+      ['d2d4', 'd4'],
+      ['c2c4', 'c4'],
+    ]),
+  );
   const transposed = positionKey(nodeAt(tree, 'd4 Nf6 c4 e6').fen);
-  expect(moves.get(transposed)).toEqual(new Set(['Nc3', 'Nf3']));
+  expect(moves.get(transposed)).toEqual(
+    new Map([
+      ['b1c3', 'Nc3'],
+      ['g1f3', 'Nf3'],
+    ]),
+  );
 });
 
 test('positionKey treats positions that differ only in their move counters as the same', () => {

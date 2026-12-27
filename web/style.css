@@ -13,6 +13,8 @@
 /* The palette. android/app/src/main/res/values/colors.xml repeats paper and ink for the window
    and the icon. */
 :root {
+  --gesture-left: 0px; /* see .board-area */
+  --gesture-right: 0px;
   --paper: #252422;
   --sand: #403d39;
   --bark: #ccc5b9;
@@ -245,8 +247,9 @@ button.danger {
 }
 
 /* A name too long for one line takes two, so that names which start alike can be told apart; a
-   longer one is cut short. */
+   longer one is cut short. Its first line leaves room for the colour dot. */
 .name {
+  position: relative;
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -256,6 +259,7 @@ button.danger {
   line-height: 1.35; /* room for the tails of g, j, p, q and y, which overflow: hidden would cut */
   white-space: normal; /* in place of the buttons' nowrap */
   overflow-wrap: anywhere;
+  text-indent: calc(0.51lh + 8px);
 }
 
 .meta {
@@ -266,12 +270,15 @@ button.danger {
   white-space: normal;
 }
 
-/* 11px at the default font size, growing with the name (lh, the name's line height, does). */
+/* 11px at the default font size, growing with the name (lh, the name's line height, does). It
+   sits apart from the name's text, in the middle of its first line, so that a long first word
+   starts beside it rather than on the line below. */
 .dot {
-  display: inline-block;
+  position: absolute;
+  top: 0.245lh;
+  left: 0;
   width: 0.51lh;
   height: 0.51lh;
-  margin-right: 8px;
   border: 1px solid var(--line);
   border-radius: 50%;
 }
@@ -300,20 +307,23 @@ dialog {
   background: var(--paper);
   color: var(--ink);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  /* A modal dialog's text doesn't take the body's user-select in Chromium: it is set here too. */
+  user-select: none;
 }
 
 dialog::backdrop {
   background: rgba(0, 0, 0, 0.5);
 }
 
-dialog form,
-.field {
+dialog form {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
 .field {
+  display: flex;
+  flex-direction: column;
   gap: 6px;
 }
 
@@ -438,16 +448,20 @@ textarea {
    text grows. --panel-room counts the paddings and the 48px buttons in it too, though they don't
    grow: the extra room goes to text that wraps onto more lines, so that the panel shows about as
    much as at the default font size. A drill's --panel-least does the same, as its status shows
-   whole. The opening page's counts only its text in --text-px, as what it keeps doesn't wrap: a
-   line of the comment, which scrolls, and a row of each of the others. At a smaller font size
-   --text-px stays 1px, as the paddings and buttons don't shrink. */
+   whole. The opening page's counts only its text in --text-px: it keeps a line of the comment
+   and a row of the scratch line and of the move list, which scroll, and Stockfish's lines, which
+   don't wrap. At a smaller font size --text-px stays 1px, as the paddings and buttons don't
+   shrink. */
 .panel {
   --text-px: max(1px, 1lh / 22.5); /* the panel's line is 15px × 1.5 at the default font size */
 }
 
-/* On the opening page: a row of moves, 48px (.move), and the move list's padding, 8px (.opening
-   .scroll); a comment's line, 14px × 1.6, and its box's padding, border and margin, 26px
-   (.comment); the scratch line's box, 14px (.scratch); and Stockfish's lines, if they show. */
+/* On the opening page, --panel-room: two lines of the comment, 14px × 1.6, and its box's padding,
+   border and margin, 26px (.comment); two rows of moves, 48px each (.move), the move list's or a
+   scratch line's and the move list's; the move list's padding, 8px (.opening .scroll); and
+   Stockfish's lines, if they show. --panel-least: a line of the comment and its box; a row of the
+   scratch line and its box's padding, border and margin, 14px (.scratch); a row of the move list
+   and its padding; and Stockfish's lines. */
 .opening .panel {
   --panel-room: calc(var(--text-px) * (2 * 14 * 1.6 + 26 + 2 * 48 + 8) + var(--engine-lines));
   --panel-least: calc(
@@ -480,8 +494,15 @@ textarea {
   display: flex;
   flex-direction: column;
   align-items: center;
+  /* Clear of Android's back gesture, which a piece dragged sideways from an edge file would make.
+     ui.js sets how far it reaches in from each side of the window, as MainActivity tells it; #app,
+     100cqw wide, is in the middle of it, so on a wide screen the zones reach less of the board, or
+     none of it. */
+  --over-left: max(0px, var(--gesture-left) - (100vw - 100cqw) / 2);
+  --over-right: max(0px, var(--gesture-right) - (100vw - 100cqw) / 2);
   min-height: calc(240px + var(--eval-height));
-  max-height: calc(100cqw + var(--eval-height));
+  max-height: calc(100cqw - var(--over-left) - var(--over-right) + var(--eval-height));
+  padding-inline: var(--over-left) var(--over-right);
   container-type: size;
 }
 
@@ -604,14 +625,13 @@ cg-board square.check {
 /* Opening */
 
 /* Stockfish's lines, the comment and the scratch line, above the move list. The comment and the
-   scratch line, which scroll themselves, shrink to a line and a row to make room for the others;
-   what still doesn't fit scrolls in this box. */
+   scratch line, which scroll themselves, shrink to a line and a row to make room for the others,
+   which the panel keeps room for (--panel-least). */
 .info {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
+  min-height: 0; /* so that it shrinks, and they with it */
   padding: 0 12px;
 }
 
@@ -635,6 +655,7 @@ cg-board square.check {
   font-size: 14px;
   line-height: 1.6;
   white-space: pre-line; /* each comment on a line of its own (joinComments in chess.js) */
+  overflow-wrap: anywhere; /* a long link wraps inside the box */
 }
 
 .comment:empty {

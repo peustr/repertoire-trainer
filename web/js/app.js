@@ -3,9 +3,9 @@
 import { parseRepertoire } from './chess.js';
 import { renderDrill } from './drill.js';
 import { renderLibrary } from './library.js';
-import { remembered, renderOpening } from './opening.js';
+import { renderOpening, saveRemembered } from './opening.js';
 import * as store from './store.js';
-import { addressedPage, goBack, pageAddress, savePageState } from './ui.js';
+import { addressedPage, askGestureZones, goBack, pageAddress } from './ui.js';
 
 const pages = { opening: renderOpening, drill: renderDrill };
 const app = document.getElementById('app');
@@ -22,7 +22,7 @@ function route() {
   cleanup?.();
   cleanup = null;
   app.replaceChildren();
-  savePageState({ remembered }); // see opening.js
+  saveRemembered(); // see opening.js
   // Any address other than the library's, or a page of an opening in the library, as pageAddress()
   // writes them, is replaced with the library's. (Object.hasOwn leaves out names such as
   // "constructor", which every object has.)
@@ -56,5 +56,6 @@ window.appBack = () => {
   return true;
 };
 
+askGestureZones(); // before the first page lays its board out
 addEventListener('hashchange', route);
 route();

@@ -2,7 +2,8 @@
 // builds need SharedArrayBuffer, which Android's WebView doesn't provide, so the engine uses one
 // core. The worker starts when a position is first analysed with the app in sight, and runs until
 // quit(), which frees its memory. While it runs, a position searched to the end isn't searched
-// again.
+// again, even when reached by another move order.
+import { positionKey } from './chess.js';
 import * as store from './store.js';
 
 // The settings dialog (opening.js) changes these. Depth 20 takes a phone some seconds per position;
@@ -20,7 +21,7 @@ let pendingFen = null; // the position to search once the engine is free and the
 let searchedFen = null; // the position of the current (or last) search
 let cutShort = false; // a `stop` was sent to that search, so it ends before its depth
 let found = []; // the lines the search has found, best first
-const finished = new Map(); // position → the lines of its search to the end, for these settings
+const finished = new Map(); // positionKey → the lines of its search to the end, for these settings
 let onUpdate = null; // the callback for the position on show
 let reportQueued = false;
 
@@ -32,15 +33,16 @@ let readyTimer = null;
 // Analyses a position, calling onLines(lines) as the search deepens. Each line is { depth, cp or
 // mate (from White's side), pv (UCI moves) }; onLines(null) means Stockfish failed.
 export function analyse(fen, onLines) {
-  if (finished.has(fen)) {
+  const key = positionKey(fen);
+  if (finished.has(key)) {
     stop();
-    onLines(finished.get(fen));
+    onLines(finished.get(key));
     return;
   }
   onUpdate = onLines;
   // The position being searched isn't searched again; what was found is reported at once. (A
   // search not cut short has no position waiting after it: asking for another one stops it.)
-  if (searching && !cutShort && fen === searchedFen) {
+  if (searching && !cutShort && key === positionKey(searchedFen)) {
     report();
     return;
   }
@@ -76,10 +78,10 @@ export function quit() {
 }
 
 // A search stops while the app is out of sight, and its position is searched again when the app is
-// back. One that stop() is already ending is left to end.
+// back. One already being stopped, by stop() or for another position, is left to end.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && searching && onUpdate) {
-    pendingFen ??= searchedFen;
+  if (document.hidden && searching && !cutShort) {
+    pendingFen = searchedFen;
     stopSearch();
   } else if (!document.hidden && pendingFen) {
     analyse(pendingFen, onUpdate);
@@ -128,7 +130,7 @@ function receive(line) {
   }
   if (line.startsWith('bestmove')) {
     searching = false;
-    if (!cutShort) finished.set(searchedFen, found.filter(Boolean));
+    if (!cutShort) finished.set(positionKey(searchedFen), found);
     search();
     return;
   }
@@ -136,6 +138,7 @@ function receive(line) {
   if (pendingFen || !score || !line.includes(' pv ') || / (lower|upper)bound/.test(line)) return;
   // Stockfish scores from the side to move; the app shows scores from White's side.
   const sign = searchedFen.split(' ')[1] === 'w' ? 1 : -1;
+  // Stockfish sends a depth's lines in order, the best first, so `found` has no gaps.
   const rank = Number(line.match(/ multipv (\d+)/)[1]);
   found[rank - 1] = {
     depth: Number(line.match(/ depth (\d+)/)[1]),
@@ -163,5 +166,5 @@ function queueReport() {
 }
 
 function report() {
-  if (found.length) onUpdate?.(found.filter(Boolean));
+  if (found.length) onUpdate?.(found);
 }

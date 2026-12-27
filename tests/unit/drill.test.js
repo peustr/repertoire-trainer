@@ -33,6 +33,20 @@ function showDrill(pgn, colour = 'white') {
   return { tree, ...showPage('drill', renderDrill, opening, tree) };
 }
 
+// White's h-pawn reaches g7, ready to promote, as the user and the app play it.
+const TO_PROMOTION = '1. h4 g5 2. hxg5 h5 3. gxh6 Bg7 4. hxg7 Nf6';
+async function playToPromotion(boardEl) {
+  for (const [from, to] of [
+    ['h2', 'h4'],
+    ['h4', 'g5'],
+    ['g5', 'h6'],
+    ['h6', 'g7'],
+  ]) {
+    await playMove(boardEl, from, to);
+    waitFor(OPPONENT_DELAY_MS);
+  }
+}
+
 const text = selector => document.querySelector(selector)?.textContent;
 const title = () => text('h1');
 const status = () => text('.status');
@@ -160,16 +174,8 @@ describe('running the lines', () => {
   });
 
   test("accepts an under-promotion played as the board's promotion to a queen", async () => {
-    const { tree, boardEl } = showDrill('1. h4 g5 2. hxg5 h5 3. gxh6 Bg7 4. hxg7 Nf6 5. gxh8=N *');
-    for (const [from, to] of [
-      ['h2', 'h4'],
-      ['h4', 'g5'],
-      ['g5', 'h6'],
-      ['h6', 'g7'],
-    ]) {
-      await playMove(boardEl, from, to);
-      waitFor(OPPONENT_DELAY_MS);
-    }
+    const { tree, boardEl } = showDrill(`${TO_PROMOTION} 5. gxh8=N *`);
+    await playToPromotion(boardEl);
 
     await playMove(boardEl, 'g7', 'h8');
 
@@ -233,6 +239,29 @@ describe('moves that are not the line’s', () => {
     await expectArrows(boardEl, []);
   });
 
+  test("doesn't let the user move during the pause after a line", async () => {
+    const { tree, boardEl } = showDrill(OPEN_GAMES);
+    await playMove(boardEl, 'e2', 'e4');
+    waitFor(OPPONENT_DELAY_MS);
+    await playMove(boardEl, 'g1', 'f3');
+    waitFor(OPPONENT_DELAY_MS);
+    expect(status()).toBe('Line complete');
+
+    await playMove(boardEl, 'f1', 'c4');
+
+    await expectPosition(boardEl, nodeAt(tree, 'e4 e5 Nf3 Nc6'));
+  });
+
+  test("clears the last message while the app's move is coming", async () => {
+    const { boardEl } = showDrill(OPEN_GAMES);
+    await playMove(boardEl, 'd2', 'd4');
+    expect(status()).toBe('Not this move. Try again.');
+
+    await playMove(boardEl, 'e2', 'e4');
+
+    expect(status()).toBe('');
+  });
+
   test("doesn't let the user move during the pause before the app's move", async () => {
     const { tree, boardEl } = showDrill(OPEN_GAMES);
     await playMove(boardEl, 'e2', 'e4');
@@ -270,6 +299,17 @@ describe('moves that are not the line’s', () => {
       expect(showMoveOffered()).toBe(true);
     },
   );
+
+  test("points out another line's under-promotion played on the board as a queen", async () => {
+    // Its lines: 5. gxh8=Q, then 5. g8=N.
+    const { boardEl } = showDrill(`${TO_PROMOTION} 5. gxh8=Q (5. g8=N) *`);
+    await playToPromotion(boardEl);
+
+    await playMove(boardEl, 'g7', 'g8');
+
+    expect(status()).toBe('g8=N belongs to another of your lines. Play this line’s move.');
+    expect(boardEl.classList.contains('wrong')).toBe(false);
+  });
 
   test('flashes only for a wrong move, not for a move of another line after it', async () => {
     // Its lines: 1. e4 e5, then 1. d4 d5.

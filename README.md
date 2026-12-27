@@ -49,7 +49,9 @@ Workers and WebAssembly don't load from `file://`. It also:
 - opens Android's file picker for the page's file input, accepting any file type, because Android
   often doesn't recognise `.pgn`;
 - passes the back button to the page, and leaves the app when the page says it's on the library;
-- keeps the page clear of the system bars, the display cutout and the keyboard;
+- keeps the page clear of the system bars, the display cutout and the keyboard, and tells the page
+  how far Android's back gesture reaches in from each side, which the board keeps clear of: a piece
+  dragged sideways from the a- or h-file would otherwise go back (`style.css`);
 - saves the WebView's history when Android restarts the app, so the page comes back where it was;
   but not a history of more than 100 KB, as a long PGN in the Add dialog makes, which Android
   would end the app for: the page then starts again on the library;
@@ -57,6 +59,7 @@ Workers and WebAssembly don't load from `file://`. It also:
   and hands the page at most 5 MB and one byte of it, so that the page refuses a larger file as it
   does any other (`library.js`);
 - pauses the WebView while the app is out of sight, and destroys it when the activity ends;
+- turns off the WebView's access to `content://` addresses, which the page doesn't need;
 - starts a new page if Android ends the page's process (to free memory) or it crashes: at once and
   on the library if the app was on screen; once the app is back, and where the page was, if it
   was out of sight.
@@ -66,7 +69,8 @@ or later; on phones with Google Play, the WebView updates through it, apart from
 compatibility data, the newest features the page uses came in these versions: the `scrollend`
 event in 114, `color-mix()` in 111, the `lh` unit in 109 and `dvh` in 108.
 
-The page and the activity talk through two functions on `window`, set by the web app:
+The page and the activity talk through three functions on `window`, set by the web app, and an
+object that the activity adds:
 
 - `appBack()`: the activity calls it on back. It returns `false` on the library, so the app
   closes.
@@ -75,6 +79,11 @@ The page and the activity talk through two functions on `window`, set by the web
   until the page opens the picker again. It opens the library, if another page shows, and the Add
   dialog with the file, in place of any dialog open; when `base64` is `null`, the dialog says the
   file couldn't be read.
+- `appGestureZones(left, right)`: the activity calls it when how far the back gesture reaches in
+  from each side changes, in CSS pixels.
+- `android.gestureZones()`: the page asks the activity that as it starts (`app.js`), as the
+  activity can't tell a page that hasn't started, such as one restored after a restart. It
+  returns `[left, right]` as JSON.
 
 ### The web app
 
@@ -88,7 +97,9 @@ function that frees what it holds (the board's listeners, Stockfish, timers); th
 before the next page. A page keeps its progress (a drill's line, the board's flip) in its history
 entry with `savePageState()`, and the router copies into every page's entry what the opening page
 remembers between visits (Stockfish on or off, the move each opening was left at), so that both
-come back after Android restarts the app.
+come back after Android restarts the app. The opening page also keeps what it remembers in the
+session's storage, which a page loaded anew while the app runs reads: Back from a page that
+Android restored loads the page before it anew.
 
 `chess.js` reads a PGN in English notation, as Lichess, chess.com and ChessBase export it, with
 chessops, and merges all its games into one move tree; the comment above `newNode()` describes a
@@ -99,7 +110,8 @@ annotation symbols of Lichess's study editor.
 
 ### Stored data
 
-Everything is in the WebView's localStorage, under three kinds of key (`store.js`):
+Everything the app keeps after it is closed is in the WebView's localStorage, under three kinds of
+key (`store.js`):
 
 - `openings`: the library, as a list of
   `{ id, name, colour, lineCount, illegalMoveCount, skippedGameCount }`. The counts summarise each
@@ -107,6 +119,9 @@ Everything is in the WebView's localStorage, under three kinds of key (`store.js
   added, so a change to how PGNs are read changes them only for openings added after it.
 - `pgn:<id>`: an opening's PGN, as it was added. It is read only when the opening is opened.
 - `engine`: Stockfish's settings, `{ depth, lines, memory }`, once they have been changed.
+
+What the opening page remembers between visits, `remembered`, is kept only until the app is closed,
+in the session's storage and in the pages' history entries (see above).
 
 The data belongs to the page's origin, `https://appassets.androidplatform.net` (`MainActivity.kt`):
 a change of domain would leave every user's openings behind.
@@ -123,9 +138,9 @@ engine uses one core whatever the phone has.
 The worker starts with the first position Stockfish analyses while the app is in sight. It is
 ended, freeing its memory, when Stockfish is switched off, when the opening page is left and when
 its settings are saved with a change. While it runs, a position searched to the end isn't searched
-again: going back to it shows its lines at once. A search stops while the app is out of sight, and
-its position is searched again when the app is back. The settings dialog (the sliders icon next to
-the switch) sets:
+again: going back to it, or reaching it by another move order, shows its lines at once. A search
+stops while the app is out of sight, and its position is searched again when the app is back. The
+settings dialog (the sliders icon next to the switch) sets:
 
 | Setting | Default | Choices                   | What it does                                     |
 | ------- | ------- | ------------------------- | ------------------------------------------------ |
@@ -185,12 +200,14 @@ in headless Chromium, the browser engine of Android's WebView.
   changing Stockfish's settings and training. A test also fails when the page logs an error. A new
   workflow gets a new integration test.
 - **Activity tests** (`android/app/src/androidTest/`, with AndroidX Test) run on an Android
-  emulator and check what `MainActivity.kt` itself does: the back button, a restart, changes of
-  screen size and theme, pausing the page out of sight, a page state too large to save, the system
-  bars, the display cutout and the keyboard, a file picked across a restart, and a new page when
-  the page's process ends, on screen or out of sight. One checks the opening page and the library
-  at Android's largest font size, which scales the text in a way that a desktop browser doesn't
-  (`style.css`), on a phone's screen size, which it sets.
+  emulator and check what `MainActivity.kt` itself does: the back button, the page's process
+  ending with the app, a restart, changes of screen size and theme, pausing the page out of sight
+  (Stockfish's CPU use included), a page state too large to save, Back after a restart, the system
+  bars, the display cutout, the keyboard and the back gesture, a file picked, also across a restart
+  or the page's process ending, and a new page when the page's process ends, on screen or out of
+  sight. One checks the opening page and the library at Android's largest font size, which scales
+  the text in a way that a desktop browser doesn't (`style.css`), on a phone's screen size, which it
+  sets.
 
 The tests load the libraries from `web/vendor/`, so run `npm run vendor` first.
 
@@ -207,8 +224,8 @@ cd android
 
 The activity tests install a debug build, which can't install over a release build signed with the
 release key: uninstall that from the emulator first. They clear the app's openings, and change the
-font size, screen size and dark mode, and show a display cutout (as Developer options can), for a
-moment, putting them back afterwards.
+font size, screen size, dark mode and navigation (gestures or buttons), and show a display cutout
+(as Developer options can), for a moment, putting them back afterwards.
 
 While a user action runs in a unit test (a click, a tap, filling a field), Vitest moves fake timers
 on by 50 ms every 50 ms. A test that checks how long a pause lasts must therefore start the pause
@@ -245,8 +262,11 @@ the release APK and puts it in the GitHub release tagged `latest`, as `repertoir
 Install it from the release page on the phone; each new APK installs over the last one and keeps
 the openings.
 
-A run that failed, for example on a flaky emulator, can be re-run from its page with "Re-run failed
-jobs" for 30 days. It releases its APK only if its commit is still the newest on `main`.
+When tests fail, the run's page offers what they left to download: `test-results` (Playwright's
+traces and Vitest's screenshots) and `activity-test-results` (the activity tests' report and the
+emulator's log). A run that failed, for example on a flaky emulator, can be re-run from its page
+with "Re-run failed jobs" for 30 days. It releases its APK only if its commit is still the newest
+on `main`.
 
 That works only while every APK is signed with the same key. The keystore and its passwords are in
 three Actions secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD`) and must never be

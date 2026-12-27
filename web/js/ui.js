@@ -1,5 +1,5 @@
-// DOM helpers shared by the pages: elements, icons, dialogs, the page header, navigation and the
-// board.
+// DOM helpers shared by the pages: elements, icons, dialogs, the page header, navigation, the
+// board and how far Android's back gesture reaches over it.
 import { Chessground } from 'chessground';
 import { moveDestinations, position } from './chess.js';
 
@@ -39,12 +39,39 @@ export function icon(name) {
 
 export const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
+// The second tap of a double tap lands on whatever the first one showed or uncovered: the Delete
+// button of the question it opened, the card under the dialog it closed, or the controls of the
+// page it opened. So a click that continues a double or triple tap (its detail counts the taps, up
+// to three on Android) is ignored when a dialog opened or closed, or the page changed, since the
+// tap's first click. A page loaded anew has changed too: after Android restores the app, Back loads
+// the page before it anew.
+let shownAnew = true;
+document.addEventListener(
+  'click',
+  event => {
+    if (shownAnew && event.detail > 1) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return; // a triple tap's third click lands on the same new screen
+    }
+    shownAnew = false;
+  },
+  true,
+);
+addEventListener('hashchange', () => {
+  shownAnew = true;
+});
+
 // Shows a modal dialog around a form; a button's value becomes the dialog's returnValue.
 export function openDialog(...children) {
   const dialog = h('dialog', {}, h('form', { method: 'dialog' }, ...children));
-  dialog.addEventListener('close', () => dialog.remove());
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    shownAnew = true;
+  });
   document.body.append(dialog);
   dialog.showModal();
+  shownAnew = true;
   return dialog;
 }
 
@@ -114,6 +141,7 @@ export function openPage(page, id) {
 }
 
 export function goBack() {
+  shownAnew = true; // the page changes only once history.back() or the load is done
   const { page, id } = addressedPage();
   if (history.state?.openedInApp) history.back();
   else location.replace(page === 'drill' ? pageAddress('opening', id) : pageAddress());
@@ -126,6 +154,20 @@ export const savePageState = changes => history.replaceState({ ...history.state,
 
 const MOVE_ANIMATION_MS = 250;
 
+// How far Android's back gesture reaches in from each side, which the board keeps clear of
+// (style.css). MainActivity calls appGestureZones() when that changes. The page asks it as it
+// starts (askGestureZones(), app.js), as the activity can't tell a page that hasn't started: one
+// restored after a restart, or on Back to a page Android restored, which loads anew.
+window.appGestureZones = (left, right) => {
+  const style = document.documentElement.style;
+  style.setProperty('--gesture-left', `${left}px`);
+  style.setProperty('--gesture-right', `${right}px`);
+};
+export function askGestureZones() {
+  const zones = window.android?.gestureZones(); // MainActivity's; a desktop browser has none
+  if (zones) window.appGestureZones(...JSON.parse(zones));
+}
+
 // A chessground board that calls onMove(from, to) when the user moves a piece.
 export function makeBoard(el, orientation, onMove) {
   const cg = Chessground(el, {
@@ -133,7 +175,18 @@ export function makeBoard(el, orientation, onMove) {
     animation: { duration: MOVE_ANIMATION_MS },
     movable: { free: false, showDests: true, events: { after: onMove } },
     premovable: { enabled: false },
-    drawable: { enabled: false },
+    // The user can't draw; the app's arrow (see show) is flame, as the other highlights are.
+    drawable: {
+      enabled: false,
+      brushes: {
+        flame: {
+          key: 'flame',
+          color: getComputedStyle(document.documentElement).getPropertyValue('--flame'),
+          opacity: 1,
+          lineWidth: 10,
+        },
+      },
+    },
   });
   // The class of a flash (see flash) stays only while it shows.
   el.addEventListener('animationend', () => el.classList.remove('wrong'));
@@ -156,7 +209,7 @@ export function makeBoard(el, orientation, onMove) {
           dests: movable ? moveDestinations(pos) : new Map(),
         },
       });
-      cg.setAutoShapes(arrow ? [{ orig: arrow[0], dest: arrow[1], brush: 'green' }] : []);
+      cg.setAutoShapes(arrow ? [{ orig: arrow[0], dest: arrow[1], brush: 'flame' }] : []);
     },
 
     // Turns the board round. Chessground lets go of a selected piece, which is selected again.

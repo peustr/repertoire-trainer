@@ -4,11 +4,11 @@ import { page, userEvent } from 'vitest/browser';
 import { renderLibrary } from '../../web/js/library.js';
 import * as store from '../../web/js/store.js';
 import { contrast } from './helpers/colours.js';
-import { button, doubleText, setWindowSize, showPage } from './helpers/pages.js';
+import { button, doubleText, secondTap, setWindowSize, showPage, tap } from './helpers/pages.js';
 import { failWrites, limitStorage, storageUsed } from './helpers/storage.js';
 
 const ITALIAN_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bc4 (3. Bb5 a6) *';
-const SUMMARY = { lineCount: 1, illegalMoveCount: 0, skippedGameCount: 0 };
+const SUMMARY = { lineCount: 2, illegalMoveCount: 0, skippedGameCount: 0 };
 
 const showLibrary = () => showPage('library', renderLibrary);
 // Adds openings named "Opening 1" to "Opening <count>".
@@ -21,13 +21,32 @@ const nameField = () => page.getByRole('textbox', { name: 'Name' });
 const pgnField = () => page.getByPlaceholder('…or paste PGN here');
 const dialog = () => page.getByRole('dialog');
 
+// Gathers the tasks of over 50 ms from now on, during which the page can't respond (but not those
+// of the frames around the test's, Vitest's own); the function it returns stops and gives them.
+function watchLongTasks() {
+  const longTasks = [];
+  const observer = new PerformanceObserver(list =>
+    longTasks.push(...list.getEntries().filter(task => task.name === 'self')),
+  );
+  observer.observe({ type: 'longtask' });
+  return () => {
+    observer.disconnect();
+    return longTasks;
+  };
+}
+
 describe('the list', () => {
-  test('shows each opening as added, with colour, lines and what its PGN left out', async () => {
-    store.addOpening(
-      { name: 'Sicilian', colour: 'black', lineCount: 1, illegalMoveCount: 2, skippedGameCount: 1 },
-      '1. e4 c5 *',
+  // The openings are saved as store.js documents, as an update finds them.
+  test('shows each opening saved, with colour, lines and what its PGN left out', async () => {
+    const sicilian = { id: 'a1', name: 'Sicilian', colour: 'black', lineCount: 1 };
+    const italian = { id: 'a2', name: 'Italian', colour: 'white', lineCount: 2 };
+    localStorage.setItem(
+      'openings',
+      JSON.stringify([
+        { ...sicilian, illegalMoveCount: 2, skippedGameCount: 1 },
+        { ...italian, illegalMoveCount: 0, skippedGameCount: 0 },
+      ]),
     );
-    store.addOpening({ name: 'Italian', colour: 'white', ...SUMMARY, lineCount: 2 }, ITALIAN_PGN);
 
     showLibrary();
 
@@ -68,6 +87,38 @@ describe('the list', () => {
     for (const cardButton of document.querySelectorAll('.card button')) {
       expect(cardButton.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth);
     }
+  });
+
+  test('cuts a name longer than two lines short, on a small phone', async () => {
+    await setWindowSize(360, 640);
+    const name =
+      'Sicilian Defence: Najdorf Variation, English Attack, 6. Be3 e5 7. Nb3 Be6 8. f3 h5';
+    store.addOpening({ name, colour: 'white', ...SUMMARY }, ITALIAN_PGN);
+    showLibrary();
+
+    const nameBox = document.querySelector('.name');
+    const lineHeight = parseFloat(getComputedStyle(nameBox).lineHeight);
+    expect(nameBox.clientHeight).toBeCloseTo(2 * lineHeight, 0);
+    expect(nameBox.scrollHeight).toBeGreaterThan(nameBox.clientHeight); // the rest is cut off
+  });
+
+  // Names without spaces, as downloaded files often have: an opening is named after its file.
+  test.each([
+    ['Queens_Gambit_Declined_Exchange_Variation_Study', 412, 915],
+    ['chess_com_games_2026-12-20', 360, 640],
+  ])('starts a long name without spaces beside its colour dot: %s', async (name, width, height) => {
+    await setWindowSize(width, height);
+    store.addOpening({ name, colour: 'white', ...SUMMARY }, ITALIAN_PGN);
+    showLibrary();
+
+    const nameBox = document.querySelector('.name');
+    const firstLetter = document.createRange();
+    firstLetter.setStart(nameBox.lastChild, 0);
+    firstLetter.setEnd(nameBox.lastChild, 1);
+    const letter = firstLetter.getBoundingClientRect();
+    const dot = nameBox.querySelector('.dot').getBoundingClientRect();
+    expect(letter.top).toBeLessThan(dot.bottom);
+    expect(letter.bottom).toBeGreaterThan(dot.top);
   });
 
   test('grows the colour dot with the name, at a larger font size', async () => {
@@ -143,6 +194,14 @@ describe('adding an opening', () => {
     fileInput.dispatchEvent(new Event('change'));
     delete fileInput.files;
   };
+  // library.js reads a file with arrayBuffer() (readText). The tests below that hold a file's
+  // reading back, make it fail, or tell whether it happened, do so through it: reading files
+  // another way needs them changed to match.
+  const fileReads = () => vi.spyOn(Blob.prototype, 'arrayBuffer');
+  const readsFail = () =>
+    fileReads().mockRejectedValue(
+      new DOMException('The file could not be read.', 'NotReadableError'),
+    );
   // A file from the cloud, read slowly: its reading ends when finishReading() is called.
   async function cloudFile(name, content) {
     const file = pgnFile(name, content);
@@ -203,19 +262,27 @@ describe('adding an opening', () => {
     const { file, finishReading } = await cloudFile('Many.pgn', `${ITALIAN_PGN}\n\n`.repeat(5000));
     chooseAsGiven(file);
     await button('Cancel').click();
-    // Tasks of over 50 ms, during which the page can't respond; but not those of the frames around
-    // the test's, Vitest's own.
-    const longTasks = [];
-    const observer = new PerformanceObserver(list =>
-      longTasks.push(...list.getEntries().filter(task => task.name === 'self')),
-    );
-    observer.observe({ type: 'longtask' });
+    const longTasks = watchLongTasks();
 
     await finishReading();
     await new Promise(resolve => setTimeout(resolve, 600)); // past the wait before a PGN is read
 
-    observer.disconnect();
-    expect(longTasks).toEqual([]);
+    expect(longTasks()).toEqual([]);
+  });
+
+  test('leaves the page responsive when cancelled right after a paste', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    // As a paste reaches the page. (Filling the field as typing does is too slow for so much text.)
+    const field = pgnField().element();
+    field.value = `${ITALIAN_PGN}\n\n`.repeat(5000);
+    field.dispatchEvent(new Event('input'));
+
+    await button('Cancel').click();
+    const longTasks = watchLongTasks();
+    await new Promise(resolve => setTimeout(resolve, 600)); // past the wait before a PGN is read
+
+    expect(longTasks()).toEqual([]);
   });
 
   test("fits the file button's text in it at the largest font size on a small phone", async () => {
@@ -254,7 +321,7 @@ describe('adding an opening', () => {
 
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(store.openings()).toEqual([
-      { id: expect.any(String), name: 'Italian', colour: 'black', ...SUMMARY, lineCount: 2 },
+      { id: expect.any(String), name: 'Italian', colour: 'black', ...SUMMARY },
     ]);
     expect(store.pgn(store.openings()[0].id)).toBe(ITALIAN_PGN);
     expect(cards()).toEqual(['Italian\nBlack · 2 lines']);
@@ -281,7 +348,6 @@ describe('adding an opening', () => {
         name: 'Italian.repertoire',
         colour: 'white',
         ...SUMMARY,
-        lineCount: 2,
       },
     ]);
   });
@@ -324,7 +390,7 @@ describe('adding an opening', () => {
   test('refuses a file too large for a PGN, such as a video, without reading it', async () => {
     showLibrary();
     await button('Add opening').click();
-    const read = vi.spyOn(Blob.prototype, 'arrayBuffer');
+    const read = fileReads();
 
     await choose(new File([new Uint8Array(MAX_FILE_BYTES + 1).fill(0x20)], 'VID_0001.mp4'));
 
@@ -361,9 +427,7 @@ describe('adding an opening', () => {
   test('says so when the chosen file can’t be read, as a cloud file offline', async () => {
     showLibrary();
     await button('Add opening').click();
-    vi.spyOn(Blob.prototype, 'arrayBuffer').mockRejectedValue(
-      new DOMException('The file could not be read.', 'NotReadableError'),
-    );
+    readsFail();
 
     await choose(pgnFile('Offline.pgn'));
 
@@ -579,6 +643,15 @@ describe('adding an opening', () => {
   });
 });
 
+test("shows a card's warning readably, with a contrast of 4.5:1 or more", () => {
+  store.addOpening({ name: 'Typo', colour: 'white', ...SUMMARY, illegalMoveCount: 1 }, '1. e4 *');
+  showLibrary();
+
+  const warning = getComputedStyle(document.querySelector('.meta .warning')).color;
+  const card = getComputedStyle(document.querySelector('.card')).backgroundColor;
+  expect(contrast(warning, card)).toBeGreaterThanOrEqual(4.5);
+});
+
 test('shows the paste hint readably, with a contrast of 4.5:1 or more', async () => {
   showLibrary();
   await button('Add opening').click();
@@ -601,7 +674,7 @@ describe('renaming and deleting', () => {
 
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(store.openings()[0].name).toBe('Giuoco Piano');
-    expect(cards()).toEqual(['Giuoco Piano\nWhite · 1 line']);
+    expect(cards()).toEqual(['Giuoco Piano\nWhite · 2 lines']);
   });
 
   test('labels the name field, as the Add dialog does', async () => {
@@ -655,6 +728,18 @@ describe('renaming and deleting', () => {
     expect(store.openings()).toEqual([]);
   });
 
+  test('keeps an opening when a triple tap on its trash icon lands on the question', async () => {
+    store.addOpening(ITALIAN, ITALIAN_PGN);
+    showLibrary();
+
+    await button('Delete').click();
+    secondTap(dialog().getByRole('button', { name: 'Delete' }).element());
+    tap(dialog().getByRole('button', { name: 'Delete' }).element(), 3);
+
+    await expect.element(page.getByText('Delete “Italian”? This can’t be undone.')).toBeVisible();
+    expect(store.openings()).toHaveLength(1);
+  });
+
   test('wraps a long name without spaces in the question before deleting', async () => {
     const name = 'lichess_study_repertoire_by_somebody_2024.01.01';
     store.addOpening({ ...ITALIAN, name }, ITALIAN_PGN);
@@ -690,6 +775,6 @@ describe('renaming and deleting', () => {
 
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(store.openings()).toHaveLength(1);
-    expect(cards()).toEqual(['Italian\nWhite · 1 line']);
+    expect(cards()).toEqual(['Italian\nWhite · 2 lines']);
   });
 });
