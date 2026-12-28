@@ -190,28 +190,33 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    // Hands a file picked across a restart to the page, once the page has loaded. It is read off
-    // the main thread. A file that can't be read reaches the page as null. Of a file larger than
-    // the page takes (a video picked by mistake, which could use up the app's memory), only one
-    // byte more than that is read: enough for the page to refuse it as it refuses a file chosen
-    // without a restart (library.js). The file waits until the page answers that it has it: if
-    // the page goes first (its process ended, or Android restarted the app), the activity starts
-    // again and the new page gets it. Opening the picker again drops it: the user chooses anew (see
-    // onShowFileChooser).
+    // Hands a file picked across a restart to the page, once the page has loaded (appOpenFile in
+    // library.js): its name, and its bytes or why they aren't there. It is read off the main
+    // thread. Of a file larger than the page takes (a video picked by mistake, which could use up
+    // the app's memory), only one byte more than that is read, enough to tell: the page then says
+    // it's too large, as it does for a file chosen without a restart. The file waits until the
+    // page answers that it has it: if the page goes first (its process ended, or Android restarted
+    // the app), the activity starts again and the new page gets it. Opening the picker again drops
+    // it: the user chooses anew (see onShowFileChooser).
     private fun sendFileToReloadedPage() {
         val uri = fileForReloadedPage?.takeIf { pageLoaded && !sendingFile } ?: return
         sendingFile = true
         Thread {
             val bytes = runCatching { readAtMost(uri, MAX_FILE_BYTES + 1) }.getOrNull()
-            val data = bytes?.let { JSONObject.quote(Base64.encodeToString(it, Base64.NO_WRAP)) }
-            val name = JSONObject.quote(displayName(uri) ?: "PGN")
+            val file = JSONObject().put("name", displayName(uri) ?: "PGN")
+            when {
+                bytes == null -> file.put("error", "unreadable")
+                bytes.size > MAX_FILE_BYTES -> file.put("error", "tooLarge")
+                else -> file.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            }
+            val call = "window.appOpenFile($file)" // up to 7 MB of text: built off the UI thread
             runOnUiThread {
                 if (isDestroyed || !pageLoaded) return@runOnUiThread
                 if (fileForReloadedPage != uri) {
                     sendingFile = false
                     return@runOnUiThread
                 }
-                web.evaluateJavascript("window.appOpenFile($data, $name)") { hasIt ->
+                web.evaluateJavascript(call) { hasIt ->
                     sendingFile = false
                     if (hasIt == "true") fileForReloadedPage = null
                 }

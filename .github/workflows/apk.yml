@@ -172,8 +172,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write # to replace the release
-    # Not cancelled by a newer push, as the other jobs are: cancelled between deleting "latest" and
-    # publishing the draft, it would leave no release until a later run released one.
+    # Not cancelled by a newer push, as the other jobs are: cancelled between taking the last APK
+    # out and giving the new one its name, it would leave the release without
+    # repertoire-trainer.apk until a later run.
     concurrency:
       group: release
       cancel-in-progress: false
@@ -182,9 +183,15 @@ jobs:
         with:
           name: apk
 
-      # The APK goes into a draft release first, so a failed upload leaves the current release as
-      # it is. Publishing the draft creates the "latest" tag at the commit the APK was built from.
-      # A draft left behind by a failed run is deleted by the next one.
+      # The release keeps the last APK until the new one is uploaded beside it, under a name no
+      # other run uses, and downloads whole. Then every other file in the release is deleted, the
+      # new one takes the name repertoire-trainer.apk, the notes name its commit, and the "latest"
+      # tag moves to that commit. No upload replaces an APK, and none is deleted until the new one
+      # is in the release, so a run that fails at any point leaves an APK to install; the next run
+      # deletes what it left beside it. The tag moves last, so that the APK and the notes are in
+      # place even if GitHub refuses it: GitHub refuses the workflow's token a release on a commit
+      # that changes a workflow file unless a branch points at the commit, as main does here, and
+      # may apply the same rule to moving a tag.
       - name: Put the APK in the "latest" release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -197,9 +204,28 @@ jobs:
             echo "main has moved on from $GITHUB_SHA: its newest commit's run releases it."
             exit 0
           fi
-          mv app-release.apk repertoire-trainer.apk
-          gh release delete next --yes || true
-          gh release create next repertoire-trainer.apk --draft --target "$GITHUB_SHA" \
-            --title "Latest build" --notes "Built from $GITHUB_SHA."
-          gh release delete latest --cleanup-tag --yes || true
-          gh release edit next --tag latest --draft=false
+          apk=repertoire-trainer.apk
+          next="repertoire-trainer-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.apk" # this run's own name
+          notes="Built from $GITHUB_SHA."
+          mv app-release.apk "$next"
+          # A repository without the release, as a new one is, gets an empty one first. (gh release
+          # view says "release not found" for a server error too.)
+          if ! error=$(gh api "repos/$GH_REPO/releases/tags/latest" 2>&1 > /dev/null); then
+            [[ "$error" == *"(HTTP 404)"* ]] || { echo "$error"; exit 1; }
+            gh release create latest --target "$GITHUB_SHA" --title "Latest build" --notes "$notes"
+          fi
+          gh release upload latest "$next"
+          gh release download latest --pattern "$next" --output uploaded.apk
+          cmp uploaded.apk "$next"
+          # The REST API's ids of the release's assets that match a jq condition (gh release view
+          # gives others, GraphQL's).
+          ids() {
+            gh api "repos/$GH_REPO/releases/tags/latest" --jq ".assets[] | select($1) | .id"
+          }
+          others=$(ids ".name != \"$next\"") # on its own, to fail on an error
+          for id in $others; do gh api -X DELETE "repos/$GH_REPO/releases/assets/$id"; done
+          new=$(ids ".name == \"$next\"")
+          gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$apk" > /dev/null
+          gh release edit latest --notes "$notes"
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true \
+            > /dev/null

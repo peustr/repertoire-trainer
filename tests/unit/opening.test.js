@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import * as engine from '../../web/js/engine.js';
+import { renderOpening } from '../../web/js/opening.js';
 import * as store from '../../web/js/store.js';
 import { askGestureZones, pageState } from '../../web/js/ui.js';
 import {
@@ -14,7 +15,6 @@ import {
   tapSquare,
 } from './helpers/board.js';
 import { nextFrame } from './helpers/frame.js';
-import { freshCopy } from './helpers/modules.js';
 import {
   button,
   doubleText,
@@ -22,7 +22,9 @@ import {
   openingOf,
   setWindowSize,
   showPage,
+  tap,
 } from './helpers/pages.js';
+import { START } from './helpers/positions.js';
 import { fakeStockfish, info } from './helpers/stockfish.js';
 import { limitStorage, storageUsed } from './helpers/storage.js';
 import { nodeAt, pgnOf } from './helpers/tree.js';
@@ -32,30 +34,23 @@ const ITALIAN =
   '{Main ideas} 1. e4 {King pawn} e5 (1... c5 {Sicilian} 2. Nf3) 2. Nf3! Nc6 3. Bc4 (3. Bb5 a6) ' +
   '3... Bc5 *';
 
-let renderOpening;
 let stockfish;
-// opening.js remembers, while the app runs, where each opening was left and whether Stockfish is
-// on; each test has a copy of its own. Every copy uses the same engine.js, which each test starts
-// with ended, whatever the test before left.
-beforeEach(async () => {
+// Every test uses the same engine.js, which each test starts with ended, whatever the test before
+// left.
+beforeEach(() => {
   stockfish = fakeStockfish();
   engine.quit();
-  ({ renderOpening } = await freshCopy('opening.js'));
 });
 
-// Restarts opening.js as Android restarting the app does: the page's history entry is kept, the
-// session's storage goes with the WebView, which the activity makes anew, and the module starts
-// anew.
-async function restart() {
-  sessionStorage.clear();
-  ({ renderOpening } = await freshCopy('opening.js'));
-}
+// Restarts the app as Android may: the page's history entry is kept, and the session's storage
+// goes with the WebView, which the activity makes anew.
+const restart = () => sessionStorage.clear();
 
-// Restarts opening.js with a history entry saved with Stockfish on or off, the opening left at `at`
+// Restarts the app with a history entry saved with Stockfish on or off, the opening left at `at`
 // (the child indices from the start) and the board flipped or not.
-async function restartWith({ at = [], engine = false, flipped = false }) {
+function restartWith({ at = [], engine = false, flipped = false }) {
   history.replaceState({ remembered: { engine, at: { [OPENING_ID]: at } }, flipped }, '');
-  await restart();
+  restart();
 }
 
 // Shows the opening page for a PGN, returning its tree, its board and leave().
@@ -134,7 +129,7 @@ function doubleAllText() {
 async function showInWindow(width, height, engineOn, lines, pgn = ITALIAN) {
   await setWindowSize(width, height);
   store.saveEngineSettings({ depth: 20, lines, memory: 64 });
-  await restartWith({ at: [0], engine: engineOn });
+  restartWith({ at: [0], engine: engineOn });
   return showOpening(pgn);
 }
 
@@ -206,6 +201,25 @@ describe('moving through the opening', () => {
     showOpening('1. e4 e5 (1... c5 2. Nf3 (2. c3 d5) 2... d6) 2. Nf3 *');
 
     expect(moveList()).toBe('1.e4 e5 (1...c5 2.Nf3 (2.c3 d5) 2...d6) 2.Nf3');
+  });
+
+  // A call for each variation runs out of stack by 6,500 deep.
+  test('lists variations nested 10,000 deep, in boxes 8 deep and in brackets deeper', () => {
+    const variation = '(2. Nh4 Ng8 3. Nf3 Nf6 4. Ng1 ';
+    const nested = `1. Nf3 Nf6 2. Ng1 ${variation.repeat(10000)}${')'.repeat(10000)} *`;
+    const boxes = [];
+    showOpening(nested);
+    for (let box = document.querySelector('.moves'); (box = box.querySelector('.variation'));)
+      boxes.push(box);
+    const deepest = boxes.at(-1);
+    const deepestMove = [...deepest.querySelectorAll('button')].at(-1);
+
+    expect(boxes).toHaveLength(8);
+    expect(deepest.textContent.startsWith('16.Nh4Ng817.Nf3Nf618.Ng1(18.Nh4Ng8')).toBe(true);
+    expect(deepest.textContent.match(/\(/g)).toHaveLength(10000 - 8);
+    expect(deepest.textContent.match(/\)/g)).toHaveLength(10000 - 8);
+    tap(deepestMove); // not userEvent.click, which takes a minute to find one button of 50,000
+    expect(deepestMove.classList).toContain('active');
   });
 
   test('starts at the start, and steps along the shown line no further than its ends', async () => {
@@ -423,6 +437,16 @@ describe('exploring moves that are not in the PGN', () => {
     await playMove(boardEl, 'b8', 'c6');
 
     expect(scratchMoves()).toEqual(['2.Bc4', 'Nc6']);
+  });
+
+  test('keeps the focus on a scratch move tapped, as on a move of the move list', async () => {
+    await exploreBishopsOpening();
+    const bishop = document.querySelector('.scratch button');
+
+    await userEvent.click(bishop);
+
+    expect(activeMove()).toBe('2.Bc4');
+    expect(document.activeElement).toBe(bishop);
   });
 
   test('drops the scratch line when a move of the PGN is tapped', async () => {
@@ -747,7 +771,6 @@ describe('reopening', () => {
     first.leave();
 
     history.replaceState({ remembered: { engine: false, at: {} } }, '');
-    ({ renderOpening } = await freshCopy('opening.js'));
     showOpening();
 
     expect(activeMove()).toBe('3.Bc4');
@@ -760,7 +783,7 @@ describe('reopening', () => {
     await tapMove('3.Bc4');
     first.leave();
 
-    await restart();
+    restart();
     const { tree } = showOpening();
 
     expect(activeMove()).toBe('3.Bc4');
@@ -770,8 +793,17 @@ describe('reopening', () => {
     );
   });
 
+  test('reopens at the start when the moves it was left on are not in its tree', async () => {
+    restartWith({ at: [0, 5] });
+
+    const { boardEl } = showOpening();
+
+    expect(activeMove()).toBeUndefined();
+    await expectPosition(boardEl, { fen: START });
+  });
+
   test('takes the position, Stockfish and flip from a restarted app’s saved state', async () => {
-    await restartWith({ at: [0, 0, 0], engine: true, flipped: true });
+    restartWith({ at: [0, 0, 0], engine: true, flipped: true });
 
     const { tree, boardEl } = showOpening();
 
@@ -784,7 +816,7 @@ describe('reopening', () => {
   // In a window too short for the page, which then scrolls too.
   test('scrolls the move list, and nothing else, to show the move on the board', async () => {
     await setWindowSize(412, 430);
-    await restartWith({ at: Array(80).fill(0) });
+    restartWith({ at: Array(80).fill(0) });
 
     showOpening(KNIGHT_SHUFFLE);
 
@@ -841,8 +873,48 @@ describe('reopening', () => {
     expect(isInView(moveListBox(), document.querySelector('.moves .active'))).toBe(true);
   });
 
+  test('keeps the move on the board in view as the window changes size', async () => {
+    await setWindowSize(412, 915);
+    restartWith({ at: Array(80).fill(0) });
+    showOpening(KNIGHT_SHUFFLE);
+
+    await setWindowSize(360, 640);
+    await nextFrame();
+    await nextFrame(); // the frame after the page is laid out anew
+
+    expect(isInView(moveListBox(), document.querySelector('.moves .active'))).toBe(true);
+  });
+
+  test("keeps the move on the board in view as only the window's height changes", async () => {
+    await setWindowSize(412, 915);
+    restartWith({ at: Array(80).fill(0) });
+    showOpening(KNIGHT_SHUFFLE);
+    await nextFrame();
+    await nextFrame(); // the page has laid itself out
+
+    await setWindowSize(412, 560);
+    await nextFrame();
+    await nextFrame(); // the frame after the page is laid out anew
+
+    expect(isInView(moveListBox(), document.querySelector('.moves .active'))).toBe(true);
+  });
+
+  // As when the app's font arrives in place of the one shown until then.
+  test('keeps the move on the board in view as the moves wrap anew', async () => {
+    restartWith({ at: Array(80).fill(0) });
+    showOpening(KNIGHT_SHUFFLE);
+    await nextFrame();
+    await nextFrame(); // the page has laid itself out
+
+    doubleText('.moves', 15);
+    await nextFrame();
+    await nextFrame(); // the frame after the page is laid out anew
+
+    expect(isInView(moveListBox(), document.querySelector('.moves .active'))).toBe(true);
+  });
+
   test('scrolls the move list to the move a scratch line starts from', async () => {
-    await restartWith({ at: Array(80).fill(0) });
+    restartWith({ at: Array(80).fill(0) });
     const { boardEl } = showOpening(KNIGHT_SHUFFLE);
     moveListBox().scrollTop = 0;
 
@@ -990,7 +1062,7 @@ describe('Stockfish', () => {
     ['mate in 3 by White', '#3', { mate: 3 }],
     ['mate in 2 by Black', '#-2', { mate: -2 }],
   ])('shows a score of %s as %s', async (_, shown, score) => {
-    await restartWith({ engine: true });
+    restartWith({ engine: true });
     showOpening();
 
     stockfish.say(info(10, { ...score, pv: 'e2e4' }));
@@ -999,7 +1071,7 @@ describe('Stockfish', () => {
   });
 
   test('fills the eval bar for the side that mates', async () => {
-    await restartWith({ engine: true });
+    restartWith({ engine: true });
     showOpening();
 
     stockfish.say(info(20, { mate: 5, pv: 'e2e4' }));
@@ -1009,7 +1081,7 @@ describe('Stockfish', () => {
   });
 
   test('fills the eval bar no further for a score above 10 pawns, as Lichess does', async () => {
-    await restartWith({ engine: true });
+    restartWith({ engine: true });
     showOpening();
 
     stockfish.say(info(20, { cp: 1500, pv: 'e2e4' }));
@@ -1029,7 +1101,7 @@ describe('Stockfish', () => {
       50,
     ],
   ])('says %s instead of analysing, stopping the search', async (_, pgn, plies, message, bar) => {
-    await restartWith({ at: Array(plies - 1).fill(0), engine: true }); // the move before
+    restartWith({ at: Array(plies - 1).fill(0), engine: true }); // the move before
     showOpening(pgn);
 
     await button('Next move').click();
@@ -1042,7 +1114,7 @@ describe('Stockfish', () => {
   });
 
   test('reopens on checkmate without starting Stockfish, the bar full for the winner', async () => {
-    await restartWith({ at: Array(7).fill(0), engine: true });
+    restartWith({ at: Array(7).fill(0), engine: true });
 
     showOpening('1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# *');
 

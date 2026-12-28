@@ -1,8 +1,8 @@
 // engine.js: Stockfish in a Web Worker, which the tests replace with a stand-in (fakeStockfish)
 // that records the commands it gets and answers with lines of Stockfish's output.
 import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
+import * as engine from '../../web/js/engine.js';
 import * as store from '../../web/js/store.js';
-import { freshCopy } from './helpers/modules.js';
 import { nextFrame } from './helpers/frame.js';
 import { fakeStockfish, info, setPageHidden } from './helpers/stockfish.js';
 import { AFTER_E4, START } from './helpers/positions.js';
@@ -12,12 +12,10 @@ const SEARCH_AFTER_E4 = [`position fen ${AFTER_E4}`, 'go depth 20'];
 const READY_TIMEOUT_MS = 10_000;
 
 let stockfish;
-let engine;
 let seen; // how many of Stockfish's commands newCommands() has returned
-// Each test has an engine of its own, ended when the test finishes.
-beforeEach(async () => {
+// Each test starts an engine of its own, which quit() ends when the test finishes.
+beforeEach(() => {
   stockfish = fakeStockfish();
-  engine = await freshCopy('engine.js');
   seen = 0;
   onTestFinished(() => engine.quit());
 });
@@ -267,21 +265,42 @@ describe('the same position again', () => {
   });
 
   test('takes a transposition as the same position, during its search or after', () => {
-    // After 1. d4 Nf6 2. c4 e6, and after 1. c4 e6 2. d4 Nf6, whose last move wasn't a pawn's.
-    const QGD = 'rnbqkb1r/pppp1ppp/4pn2/8/2PP4/8/PP2PPPP/RNBQKBNR w KQkq - 0 3';
-    const QGD_FROM_C4 = 'rnbqkb1r/pppp1ppp/4pn2/8/2PP4/8/PP2PPPP/RNBQKBNR w KQkq - 1 3';
-    analyse(QGD);
+    // After 1. e4 e5, and after 1. Nf3 Nf6 2. Ng1 Ng8 3. e4 e5: two moves later.
+    const OPEN_GAME = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
+    const OPEN_GAME_LATER = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 4';
+    analyse(OPEN_GAME);
     stockfish.say(info(10, { cp: 25, pv: 'g1f3' }));
     newCommands();
 
-    const during = analyse(QGD_FROM_C4);
+    const during = analyse(OPEN_GAME_LATER);
     stockfish.say('bestmove g1f3');
-    const after = analyse(QGD_FROM_C4);
+    const after = analyse(OPEN_GAME_LATER);
 
     expect(newCommands()).toEqual([]);
     const found = [{ depth: 10, cp: 25, pv: ['g1f3'] }];
     expect(during).toEqual([found]);
     expect(after).toEqual([found]);
+  });
+
+  test('searches a position again nearer the fifty-move rule, during its search or after', () => {
+    // A rook up, which wins; and the same with one move left before the fifty-move rule draws
+    // the game, which Stockfish scores 0.
+    const ROOK_UP = '7k/8/8/8/8/8/4K3/R7 w - - 0 60';
+    const ROOK_UP_DRAWN = '7k/8/8/8/8/8/4K3/R7 w - - 99 60';
+    analyse(ROOK_UP);
+    stockfish.say(info(10, { cp: 558, pv: 'a1a7' }));
+    newCommands();
+
+    const during = analyse(ROOK_UP_DRAWN);
+    expect(newCommands()).toEqual(['stop']);
+    stockfish.say('bestmove a1a7');
+    expect(newCommands()).toEqual([`position fen ${ROOK_UP_DRAWN}`, 'go depth 20']);
+    stockfish.say(info(20, { cp: 0, pv: 'a1a7' }), 'bestmove a1a7');
+    const after = analyse(ROOK_UP);
+
+    expect(newCommands()).toEqual([`position fen ${ROOK_UP}`, 'go depth 20']);
+    expect(during).toEqual([]);
+    expect(after).toEqual([]);
   });
 
   test('shows a position searched to the end at once, after others, without a search', async () => {

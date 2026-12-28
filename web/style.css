@@ -178,6 +178,12 @@ button:active {
   transform: translateY(1px);
 }
 
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+  transform: none;
+}
+
 button.primary {
   border-color: var(--flame);
   background: var(--flame);

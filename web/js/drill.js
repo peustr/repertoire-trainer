@@ -2,7 +2,9 @@
 // user plays their own from memory.
 import {
   boardMove,
-  lines,
+  leaves,
+  lineIntroduction,
+  lineTo,
   moveNumber,
   movedBy,
   movesByPosition,
@@ -25,7 +27,7 @@ const NEXT_LINE_DELAY_MS = 1200; // after a line, before the next one starts
 const NEXT_LINE_AFTER_COMMENT_MS = 2500; // the same, when the line's last move has a comment
 
 export function renderDrill(root, opening, tree) {
-  const drillLines = lines(tree);
+  const lineEnds = leaves(tree); // a line is made from its end when it starts (startLine)
   const repertoireMoves = movesByPosition(tree); // position → squares → SAN of the moves from it
 
   // A restarted app takes up the line it was on, from move 1, or the summary.
@@ -35,7 +37,7 @@ export function renderDrill(root, opening, tree) {
   const title = h('h1');
   const boardEl = h('div.board');
   // The summary has no board (showSummary).
-  let board = lineIndex < drillLines.length ? makeBoard(boardEl, opening.colour, onMove) : null;
+  let board = lineIndex < lineEnds.length ? makeBoard(boardEl, opening.colour, onMove) : null;
   const boardArea = h('div.board-area', {}, boardEl);
   const status = h('p.status');
   const comment = h('p.comment');
@@ -53,12 +55,12 @@ export function renderDrill(root, opening, tree) {
   const expectedMove = () => line[moveIndex];
 
   function startLine() {
-    line = drillLines[lineIndex];
+    line = lineTo(lineEnds[lineIndex]);
     moveIndex = 0;
     node = tree;
     madeMistake = false;
-    title.textContent = `Line ${lineIndex + 1} of ${drillLines.length}`;
-    showComment(comment, line.at(-1).introduction); // see newNode in chess.js
+    title.textContent = `Line ${lineIndex + 1} of ${lineEnds.length}`;
+    showComment(comment, lineIntroduction(line));
     nextTurn();
   }
 
@@ -114,7 +116,7 @@ export function renderDrill(root, opening, tree) {
     savePageState({ line: lineIndex, mistakes: linesWithMistakes });
     status.textContent = 'Line complete';
     const delay = node.comment ? NEXT_LINE_AFTER_COMMENT_MS : NEXT_LINE_DELAY_MS;
-    timer = setTimeout(lineIndex < drillLines.length ? startLine : showSummary, delay);
+    timer = setTimeout(lineIndex < lineEnds.length ? startLine : showSummary, delay);
   }
 
   function showSummary() {
@@ -126,14 +128,14 @@ export function renderDrill(root, opening, tree) {
       h(
         'div.summary',
         {},
-        h('p.big', {}, plural(drillLines.length, 'line') + ' done'),
+        h('p.big', {}, plural(lineEnds.length, 'line') + ' done'),
         h('p', {}, plural(linesWithMistakes, 'line') + ' with mistakes'),
         h('button.primary', { onclick: goBack }, 'Back to opening'),
       ),
     );
   }
 
-  if (lineIndex < drillLines.length) startLine();
+  if (lineIndex < lineEnds.length) startLine();
   else showSummary();
   return () => {
     clearTimeout(timer);

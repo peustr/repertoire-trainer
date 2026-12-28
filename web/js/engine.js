@@ -2,8 +2,7 @@
 // builds need SharedArrayBuffer, which Android's WebView doesn't provide, so the engine uses one
 // core. The worker starts when a position is first analysed with the app in sight, and runs until
 // quit(), which frees its memory. While it runs, a position searched to the end isn't searched
-// again, even when reached by another move order.
-import { positionKey } from './chess.js';
+// again, even when reached by another move order (searchKey).
 import * as store from './store.js';
 
 // The settings dialog (opening.js) changes these. Depth 20 takes a phone some seconds per position;
@@ -21,7 +20,7 @@ let pendingFen = null; // the position to search once the engine is free and the
 let searchedFen = null; // the position of the current (or last) search
 let cutShort = false; // a `stop` was sent to that search, so it ends before its depth
 let found = []; // the lines the search has found, best first
-const finished = new Map(); // positionKey → the lines of its search to the end, for these settings
+const finished = new Map(); // searchKey → the lines of its search to the end, for these settings
 let onUpdate = null; // the callback for the position on show
 let reportQueued = false;
 
@@ -30,10 +29,15 @@ let reportQueued = false;
 const READY_TIMEOUT_MS = 10_000;
 let readyTimer = null;
 
+// The FEN without its move number: what Stockfish's search depends on. The moves since the last
+// capture or pawn move stay, as Stockfish scores a position nearer the fifty-move rule's draw
+// differently.
+const searchKey = fen => fen.split(' ').slice(0, 5).join(' ');
+
 // Analyses a position, calling onLines(lines) as the search deepens. Each line is { depth, cp or
 // mate (from White's side), pv (UCI moves) }; onLines(null) means Stockfish failed.
 export function analyse(fen, onLines) {
-  const key = positionKey(fen);
+  const key = searchKey(fen);
   if (finished.has(key)) {
     stop();
     onLines(finished.get(key));
@@ -42,7 +46,7 @@ export function analyse(fen, onLines) {
   onUpdate = onLines;
   // The position being searched isn't searched again; what was found is reported at once. (A
   // search not cut short has no position waiting after it: asking for another one stops it.)
-  if (searching && !cutShort && key === positionKey(searchedFen)) {
+  if (searching && !cutShort && key === searchKey(searchedFen)) {
     report();
     return;
   }
@@ -130,7 +134,7 @@ function receive(line) {
   }
   if (line.startsWith('bestmove')) {
     searching = false;
-    if (!cutShort) finished.set(positionKey(searchedFen), found);
+    if (!cutShort) finished.set(searchKey(searchedFen), found);
     search();
     return;
   }

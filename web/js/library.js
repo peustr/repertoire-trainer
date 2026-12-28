@@ -1,5 +1,6 @@
 // Library page: the list of openings, with add, rename and delete.
 import { parseRepertoire, summarize } from './chess.js';
+import * as session from './session.js';
 import * as store from './store.js';
 import {
   confirmDialog,
@@ -22,23 +23,33 @@ const READ_DELAY_MS = 300;
 // The largest file the Add dialog takes. Storage holds about 5 million characters in all (README),
 // and a PGN takes about a byte per character, so a larger one couldn't be added. It is refused
 // before it is read, as reading a video picked by mistake could use up the app's memory.
-// (MainActivity.kt hands over a byte more.)
+// (MainActivity.kt has the same limit.)
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 // A file chosen just before Android restarted the app, or ended the page's process, arrives from
-// MainActivity.kt once the page has loaded: its bytes in base64, or null if the activity couldn't
-// read it. It opens the library, if another page shows (the user may have opened an opening while
-// the file was read), and the Add dialog with the file, in place of any dialog open. Returning
-// true tells the activity that the page has the file.
+// MainActivity.kt once the page has loaded, as { name, base64 }: its bytes in base64. Or, as
+// { name, error }, why the activity didn't hand it over: 'tooLarge', for a file larger than the
+// dialog takes, or 'unreadable'. It opens the library, if another page shows (the user may have
+// opened an opening while the file was read), and the Add dialog with the file, in place of any
+// dialog open. Returning true tells the activity that the page has the file.
 let openAddDialog = null; // set while the library shows
-window.appOpenFile = (base64, fileName) => {
+window.appOpenFile = ({ name, base64, error }) => {
   if (!openAddDialog) openPage(); // the library's address
   document.querySelector('dialog[open]')?.close();
   const dialog = openAddDialog();
-  if (base64 === null) dialog.showError(UNREADABLE);
-  else dialog.load(new File([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], fileName));
+  if (error) dialog.showError(error === 'tooLarge' ? TOO_LARGE : UNREADABLE);
+  else dialog.load(new File([bytesOf(base64)], name));
   return true;
 };
+
+// The bytes that base64 gives, put straight into an array of bytes: Uint8Array.from() would first
+// make a list of numbers, of many times the file's size.
+function bytesOf(base64) {
+  const text = atob(base64); // a character for each byte
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  return bytes;
+}
 
 export function renderLibrary(root) {
   const list = h('ul.openings');
@@ -163,11 +174,11 @@ async function readText(file) {
 }
 
 const UNREADABLE = 'Could not read this file.';
+const TOO_LARGE = 'This file is too large to be a PGN of openings.';
 
 // A chosen file's text, or the message that says why it can't be added.
 async function readPgnFile(file) {
-  if (file.size > MAX_FILE_BYTES)
-    return { error: 'This file is too large to be a PGN of openings.' };
+  if (file.size > MAX_FILE_BYTES) return { error: TOO_LARGE };
   let text;
   try {
     text = await readText(file);
@@ -192,17 +203,25 @@ function afterPause(fn, ms) {
 }
 
 // The Add dialog. Calls done() once the opening is saved. Returns what a file chosen across a
-// restart needs: load(file), and showError(message) for one that couldn't be read.
+// restart needs: load(file), and showError(message) for one that the activity didn't hand over.
 function showAddDialog(done) {
   // A file from the cloud can take a while to read, and meanwhile the user may choose another or
-  // write the PGN themselves: only the last of these is shown.
+  // write the PGN themselves: only the last of these is shown. Until the last file chosen is read,
+  // the dialog says so and can't add.
   let lastLoad = 0;
+  const reading = h('p.muted', { hidden: true }, 'Reading the file…');
+  const addButton = h('button.primary', {}, 'Add');
+  const showReading = on => {
+    reading.hidden = !on;
+    addButton.disabled = on; // a form whose default button is disabled isn't submitted
+  };
   const name = nameField('');
   const pgn = h('textarea', {
     rows: 6,
     placeholder: '…or paste PGN here',
     oninput: () => {
       lastLoad++; // drops a file still being read
+      showReading(false);
       pgnChanged();
     },
   });
@@ -229,9 +248,11 @@ function showAddDialog(done) {
   const showError = message => (errorBox.textContent = message);
   const load = async file => {
     const thisLoad = ++lastLoad;
+    showReading(true);
     const { text, error } = await readPgnFile(file);
     // Another file was chosen, PGN written or the dialog closed meanwhile.
     if (thisLoad !== lastLoad) return;
+    showReading(false);
     if (error) {
       showError(error);
       return;
@@ -269,6 +290,7 @@ function showAddDialog(done) {
       h('span.caption', {}, 'PGN'),
       h('button', { type: 'button', onclick: () => fileInput.click() }, 'Choose PGN file'),
       fileInput,
+      reading,
       pgn,
       warning,
     ),
@@ -284,7 +306,7 @@ function showAddDialog(done) {
       'div.actions',
       {},
       h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
-      h('button.primary', {}, 'Add'),
+      addButton,
     ),
   );
   dialog.addEventListener('close', () => {
@@ -341,6 +363,7 @@ function showRenameDialog(opening, done) {
 async function showDeleteDialog(opening, done) {
   if (await confirmDialog(`Delete “${opening.name}”? This can’t be undone.`, 'Delete')) {
     store.deleteOpening(opening.id); // frees room, so it can't run out of it as a save can
+    session.forget(opening.id);
     done();
   }
 }

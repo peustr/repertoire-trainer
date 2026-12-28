@@ -194,6 +194,13 @@ describe('adding an opening', () => {
     fileInput.dispatchEvent(new Event('change'));
     delete fileInput.files;
   };
+  // PGN pasted, as it reaches the page. (Filling the field as typing does is too slow for a long
+  // PGN, and with fake timers, typing as an input event moves no time on.)
+  const paste = text => {
+    const field = pgnField().element();
+    field.value = text;
+    field.dispatchEvent(new Event('input'));
+  };
   // library.js reads a file with arrayBuffer() (readText). The tests below that hold a file's
   // reading back, make it fail, or tell whether it happened, do so through it: reading files
   // another way needs them changed to match.
@@ -243,6 +250,62 @@ describe('adding an opening', () => {
     expect(nameField().element().value).toBe('QGD');
   });
 
+  test('adds the PGN the user pasted while a chosen file was still being read', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    const { file, finishReading } = await cloudFile('Italian.pgn');
+    chooseAsGiven(file);
+    await pgnField().fill('1. d4 d5 2. c4 *');
+    await nameField().fill('QGD');
+    await button('Add').click();
+
+    await finishReading();
+
+    expect(store.openings()).toEqual([
+      expect.objectContaining({ name: 'QGD', colour: 'white', lineCount: 1 }),
+    ]);
+    expect(store.pgn(store.openings()[0].id)).toBe('1. d4 d5 2. c4 *');
+  });
+
+  test('waits for a file still being read before it can add, keeping the last one', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    await choose(pgnFile('Italian.pgn'));
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    const { file, finishReading } = await cloudFile('Queens Gambit.pgn', '1. d4 d5 2. c4 *');
+    chooseAsGiven(file);
+
+    await expect.element(page.getByText('Reading the file…')).toBeVisible();
+    await expect.element(button('Add')).toBeDisabled();
+    await nameField().click();
+    await userEvent.keyboard('{Enter}'); // which submits a form whose Add button isn't disabled
+    expect(store.openings()).toEqual([]);
+
+    await finishReading();
+    await expect.element(page.getByText('Reading the file…')).not.toBeVisible();
+    await button('Add').click();
+
+    expect(store.openings()).toEqual([expect.objectContaining({ name: 'Queens Gambit' })]);
+    expect(store.pgn(store.openings()[0].id)).toBe('1. d4 d5 2. c4 *');
+  });
+
+  test('waits for the file chosen last, though one chosen before it is read first', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    const italian = await cloudFile('Italian.pgn');
+    const sicilian = await cloudFile('Sicilian.pgn', '1. e4 c5 *');
+    chooseAsGiven(italian.file);
+    chooseAsGiven(sicilian.file);
+
+    await italian.finishReading();
+    await expect.element(button('Add')).toBeDisabled();
+    expect(pgnField().element().value).toBe('');
+
+    await sicilian.finishReading();
+    await expect.element(button('Add')).toBeEnabled();
+    expect(pgnField().element().value).toBe('1. e4 c5 *');
+  });
+
   test('still shows a file being read when the picker is opened again and closed', async () => {
     showLibrary();
     await button('Add opening').click();
@@ -273,10 +336,7 @@ describe('adding an opening', () => {
   test('leaves the page responsive when cancelled right after a paste', async () => {
     showLibrary();
     await button('Add opening').click();
-    // As a paste reaches the page. (Filling the field as typing does is too slow for so much text.)
-    const field = pgnField().element();
-    field.value = `${ITALIAN_PGN}\n\n`.repeat(5000);
-    field.dispatchEvent(new Event('input'));
+    paste(`${ITALIAN_PGN}\n\n`.repeat(5000));
 
     await button('Cancel').click();
     const longTasks = watchLongTasks();
@@ -401,6 +461,22 @@ describe('adding an opening', () => {
     await expect.element(nameField()).toHaveValue('');
   });
 
+  test('adds the PGN it shows, after refusing a file chosen next', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    await choose(pgnFile('Italian.pgn'));
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+
+    await choose(new File([new Uint8Array(MAX_FILE_BYTES + 1)], 'VID_0001.mp4'));
+    await expect
+      .element(page.getByText('This file is too large to be a PGN of openings.'))
+      .toBeVisible();
+
+    await expect.element(page.getByText('Reading the file…')).not.toBeVisible();
+    await button('Add').click();
+    expect(store.openings()).toEqual([expect.objectContaining({ name: 'Italian' })]);
+  });
+
   test('reads a file of the largest size it takes', async () => {
     showLibrary();
     await button('Add opening').click();
@@ -457,13 +533,9 @@ describe('adding an opening', () => {
     showLibrary();
     await button('Add opening').click();
     const note = () => document.querySelector('dialog .warning').textContent;
-    // Vitest moves fake timers on while a user action runs; typing as an input event doesn't.
+    // Vitest moves fake timers on while a user action runs; a paste doesn't.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const type = text => {
-      const field = pgnField().element();
-      field.value = text;
-      field.dispatchEvent(new Event('input'));
-    };
+    const type = paste;
 
     type('1. e4 e5 2. Ke3');
     vi.advanceTimersByTime(200);
@@ -523,6 +595,26 @@ describe('adding an opening', () => {
     await expect.element(page.getByText(message)).not.toBeInTheDocument();
   });
 
+  // A game of 12,000 moves: a line far deeper than a call for each of its moves takes (chess.js).
+  const LONG_GAME = `${'Nf3 Nf6 Ng1 Ng8 '.repeat(3000)}*`;
+  // Past the pause after which the dialog notes what a PGN leaves out (library.js).
+  const pastTheNote = () => new Promise(resolve => setTimeout(resolve, 400));
+
+  test.each([
+    ['at once', () => {}],
+    ['once its note is read', pastTheNote],
+  ])('adds a game of 12,000 moves, Add pressed %s', async (_, wait) => {
+    showLibrary();
+    await button('Add opening').click();
+    await nameField().fill('Knights');
+    paste(LONG_GAME);
+    await wait();
+    await button('Add').click();
+
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(cards()).toEqual(['Knights\nWhite · 1 line']);
+  });
+
   test('saves nothing and keeps the dialog open when storage is full, saying so', async () => {
     showLibrary();
     limitStorage(storageUsed());
@@ -568,7 +660,7 @@ describe('adding an opening', () => {
     // As UTF-8, with é in two bytes.
     const bytes = String.fromCharCode(...new TextEncoder().encode(RETI));
 
-    expect(window.appOpenFile(btoa(bytes), 'Reti.pgn')).toBe(true); // the page has it
+    expect(window.appOpenFile({ name: 'Reti.pgn', base64: btoa(bytes) })).toBe(true); // it has it
     await expect.element(nameField()).toHaveValue('Reti');
     await expect.element(pgnField()).toHaveValue(RETI);
   });
@@ -577,7 +669,7 @@ describe('adding an opening', () => {
     showLibrary();
     await button('Add opening').click(); // opened again while the file was being read
 
-    window.appOpenFile(btoa(ITALIAN_PGN), 'Italian.pgn');
+    window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
 
     expect(document.querySelectorAll('dialog[open]')).toHaveLength(1);
     await expect.element(nameField()).toHaveValue('Italian');
@@ -586,18 +678,33 @@ describe('adding an opening', () => {
   test('refuses a file too large for a PGN, chosen during an Android restart', async () => {
     showLibrary();
 
-    // MainActivity.kt hands over at most one byte more than the dialog takes.
-    window.appOpenFile(btoa(' '.repeat(MAX_FILE_BYTES + 1)), 'VID_0001.mp4');
+    // MainActivity.kt says so, rather than hand over the file.
+    window.appOpenFile({ name: 'VID_0001.mp4', error: 'tooLarge' });
 
     await expect
       .element(page.getByText('This file is too large to be a PGN of openings.'))
       .toBeVisible();
   });
 
+  test('takes the largest file during an Android restart without many times its size', async () => {
+    showLibrary();
+    const base64 = btoa(ITALIAN_PGN.padEnd(MAX_FILE_BYTES));
+    const heapUsed = () => performance.memory.usedJSHeapSize; // see vitest.config.js
+    gc();
+
+    const before = heapUsed();
+    window.appOpenFile({ name: 'Italian.pgn', base64 });
+    const grown = heapUsed() - before; // what it made, before the garbage is collected
+
+    // The file's text, 5 MB, as base64 decodes it; its bytes are kept outside the heap.
+    expect(grown).toBeLessThan(4 * MAX_FILE_BYTES);
+    await expect.element(nameField()).toHaveValue('Italian');
+  });
+
   test('says so when a file chosen during an Android restart could not be read', async () => {
     showLibrary();
 
-    window.appOpenFile(null, 'Italian.pgn');
+    window.appOpenFile({ name: 'Italian.pgn', error: 'unreadable' });
 
     await expect.element(page.getByText('Could not read this file.')).toBeVisible();
     await expect.element(pgnField()).toHaveValue('');

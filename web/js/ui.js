@@ -190,6 +190,10 @@ export function makeBoard(el, orientation, onMove) {
   });
   // The class of a flash (see flash) stays only while it shows.
   el.addEventListener('animationend', () => el.classList.remove('wrong'));
+  // A touch that Android cuts short, as when another app takes the screen, ends a drag as letting
+  // go off the board does. Chessground listens only for the touch's end, and would go on drawing
+  // the piece under a finger that has gone.
+  el.addEventListener('touchcancel', () => cg.cancelMove());
   let shownFen = null;
   return {
     // Puts a tree node's position on the board. If `movable`, the side to move can play; `arrow`
@@ -231,8 +235,10 @@ export function makeBoard(el, orientation, onMove) {
       el.classList.add('wrong');
     },
 
-    // Removes the listeners chessground puts on the document and window.
+    // Removes the listeners chessground puts on the document and window. A drag still going on is
+    // ended first, as chessground's destroy() leaves it drawing the piece at every frame.
     destroy() {
+      cg.cancelMove();
       cg.destroy();
     },
   };

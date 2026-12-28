@@ -1,12 +1,14 @@
-// chess.js: reading a PGN into one move tree, its lines, and moves on the board and from
-// Stockfish.
+// chess.js: reading a PGN into one move tree, its lines, the line the opening page goes along, and
+// moves on the board and from Stockfish.
 import { describe, expect, test } from 'vitest';
 import {
   boardMove,
-  findChild,
+  browseLine,
   gameEnd,
-  lines,
-  mainline,
+  leaves,
+  lineIntroduction,
+  lineTo,
+  moveDestinations,
   movesByPosition,
   parseRepertoire,
   position,
@@ -14,7 +16,7 @@ import {
   sanLine,
   summarize,
 } from '../../web/js/chess.js';
-import { movesOf, nextMoves, nodeAt, pgnOf } from './helpers/tree.js';
+import { linesOf, movesOf, nextMoves, nodeAt, pgnOf } from './helpers/tree.js';
 import { AFTER_E4, START } from './helpers/positions.js';
 
 // After 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5: White can castle.
@@ -119,7 +121,8 @@ describe('parseRepertoire', () => {
   });
 
   test('gives each line the introductions of the games whose moves it goes through', () => {
-    const introductionOf = (pgn, moves) => nodeAt(parseRepertoire(pgn), moves).introduction;
+    const introductionOf = (pgn, moves) =>
+      lineIntroduction(lineTo(nodeAt(parseRepertoire(pgn), moves)));
 
     // As in a Lichess study whose first chapter sets out the moves the later ones go on from.
     const study = pgnOf('{Overview} 1. e4 e5 2. Nf3 *', '{Main line} 1. e4 e5 2. Nf3 Nc6 *');
@@ -134,6 +137,81 @@ describe('parseRepertoire', () => {
     const branches = pgnOf('{Open Games} 1. e4 e5 *', '{Sicilian} 1. e4 c5 *');
     expect(introductionOf(branches, 'e4 e5')).toBe('Open Games');
     expect(introductionOf(branches, 'e4 c5')).toBe('Sicilian');
+  });
+
+  test('keeps an introduction that many lines share once, not once for each line', () => {
+    // A Lichess study whose first chapter, an overview of 65 KB, sets out 1. e4, which each of the
+    // 1,000 chapters after it goes on from in three moves of its own, under a title of its own.
+    const legalMoves = fen =>
+      [...moveDestinations(position(fen))].flatMap(([from, tos]) =>
+        tos.map(to => boardMove(fen, from, to)),
+      );
+    const chapters = [];
+    for (const reply of legalMoves(AFTER_E4))
+      for (const second of legalMoves(reply.fen))
+        for (const answer of legalMoves(second.fen))
+          chapters.push(
+            `{Chapter ${chapters.length + 1}} 1. e4 ${reply.san} 2. ${second.san} ${answer.san} *`,
+          );
+    const study = pgnOf(`{${'An overview. '.repeat(5000)}} 1. e4 *`, ...chapters.slice(0, 1000));
+    const heapUsed = () => {
+      gc(); // see vitest.config.js
+      return performance.memory.usedJSHeapSize;
+    };
+
+    const before = heapUsed();
+    const tree = parseRepertoire(study);
+    const grown = heapUsed() - before;
+
+    const [first, last] = [leaves(tree)[0], leaves(tree).at(-1)];
+    expect(lineIntroduction(lineTo(first))).toBe(
+      `${'An overview. '.repeat(5000).trim()}\nChapter 1`,
+    );
+    expect(lineIntroduction(lineTo(last))).toMatch(/\nChapter 1000$/);
+    // Kept for each line, the overview would take 1,000 times its 65 KB.
+    expect(grown).toBeLessThan(8 * 1024 * 1024);
+  });
+
+  test('reads a PGN of 5 MB without holding all its games at once', () => {
+    // One game again and again, as in a file of games that share their moves: read one at a time,
+    // each game's PGN tree can go once it is merged; held all at once, they take about 170 MB.
+    const game = '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 *\n\n';
+    const pgn = game.repeat(Math.ceil((5 * 2 ** 20) / game.length));
+    gc(); // see vitest.config.js
+    const before = performance.memory.usedJSHeapSize;
+
+    const tree = parseRepertoire(pgn);
+    const grown = performance.memory.usedJSHeapSize - before; // before the garbage is collected
+
+    expect(summarize(tree).lineCount).toBe(1);
+    expect(grown).toBeLessThan(40 * 2 ** 20);
+  }, 60_000); // with coverage measured, as npm test does, reading 5 MB takes about 20 s
+
+  test('reads a game of 8,000 moves, which its one line follows to the end', () => {
+    const tree = parseRepertoire(`${'Nf3 Nf6 Ng1 Ng8 '.repeat(2000)}*`);
+
+    expect(summarize(tree).lineCount).toBe(1);
+    expect(lineTo(leaves(tree)[0])).toHaveLength(8000);
+    expect(movesByPosition(tree).get(positionKey(START)).get('g1f3')).toBe('Nf3');
+  });
+
+  test('reads variations nested 10,000 deep, each a line of its own', () => {
+    // Each variation plays 2. Nh4 for 2. Ng1, the move before it, and goes on to a 2. Ng1 of its
+    // own, which the next one replaces. (A call for each variation runs out of stack by 5,000.)
+    const variation = '(2. Nh4 Ng8 3. Nf3 Nf6 4. Ng1 ';
+    const tree = parseRepertoire(
+      `1. Nf3 Nf6 2. Ng1 ${variation.repeat(10000)}${')'.repeat(10000)} *`,
+    );
+
+    expect(summarize(tree).lineCount).toBe(10001);
+  });
+
+  test('reads a repertoire kept as one game, however many moves it has', () => {
+    // 601 lines and 12,000 moves: the main line, and a variation of 16 moves at each 1. Nf3.
+    const variation = `(${'Nc3 Nc6 Nb1 Nb8 '.repeat(4)})`;
+    const tree = parseRepertoire(`${`Nf3 ${variation} Nf6 Ng1 Ng8 `.repeat(600)}*`);
+
+    expect(summarize(tree)).toMatchObject({ lineCount: 601, illegalMoveCount: 0 });
   });
 
   test('shows annotation glyphs written as symbols or numbers once each, not unknown ones', () => {
@@ -277,8 +355,8 @@ describe('parseRepertoire', () => {
       ].join('\n'),
     );
 
-    expect(lines(tree).map(movesOf)).toEqual(['e4 e5 Nf3 Nc6 Bc4']);
-    expect(lines(tree)[0].map(node => node.comment)).toEqual(['', '', '', '', '']);
+    expect(linesOf(tree).map(movesOf)).toEqual(['e4 e5 Nf3 Nc6 Bc4']);
+    expect(linesOf(tree)[0].map(node => node.comment)).toEqual(['', '', '', '', '']);
   });
 
   test('reads games as ChessBase exports them: CRLF, no space after move numbers', () => {
@@ -292,7 +370,7 @@ describe('parseRepertoire', () => {
         game('Two Knights', 'The bishop aims\r\nat f7.', 'Nf6'),
     );
 
-    expect(lines(tree).map(movesOf)).toEqual(['e4 e5 Nf3 Nc6 Bc4 Bc5', 'e4 e5 Nf3 Nc6 Bc4 Nf6']);
+    expect(linesOf(tree).map(movesOf)).toEqual(['e4 e5 Nf3 Nc6 Bc4 Bc5', 'e4 e5 Nf3 Nc6 Bc4 Nf6']);
     expect(nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4').comment).toBe('The bishop aims at f7.');
   });
 
@@ -305,11 +383,11 @@ describe('parseRepertoire', () => {
   });
 });
 
-describe('lines', () => {
+describe('leaves and lineTo', () => {
   test('lists the lines as written: the main line, then each variation where it starts', () => {
     const tree = parseRepertoire('1. e4 e5 (1... c5 2. Nf3 (2. c3)) 2. Nf3 (2. Bc4) Nc6 *');
 
-    expect(lines(tree).map(movesOf)).toEqual([
+    expect(linesOf(tree).map(movesOf)).toEqual([
       'e4 e5 Nf3 Nc6',
       'e4 c5 Nf3',
       'e4 c5 c3',
@@ -323,11 +401,11 @@ describe('lines', () => {
       pgnOf('1. e4 e5 (1... e6) *', '1. d4 (1. e4 c5) d5 *', '1. e4 c6 *'),
     );
 
-    expect(lines(tree).map(movesOf)).toEqual(['e4 e5', 'e4 e6', 'd4 d5', 'e4 c5', 'e4 c6']);
+    expect(linesOf(tree).map(movesOf)).toEqual(['e4 e5', 'e4 e6', 'd4 d5', 'e4 c5', 'e4 c6']);
   });
 
   test('finds no line in a tree without moves', () => {
-    expect(lines(parseRepertoire(''))).toEqual([]);
+    expect(leaves(parseRepertoire(''))).toEqual([]);
   });
 });
 
@@ -365,13 +443,6 @@ test('positionKey treats positions that differ only in their move counters as th
 
   expect(back.fen).not.toBe(START);
   expect(positionKey(back.fen)).toBe(positionKey(START));
-});
-
-test('mainline follows the first move from a node to the end of its line', () => {
-  const tree = parseRepertoire('1. e4 e5 (1... c5 2. Nf3) 2. Nf3 Nc6 *');
-
-  expect(movesOf(mainline(tree))).toBe('e4 e5 Nf3 Nc6');
-  expect(movesOf(mainline(nodeAt(tree, 'e4 c5')))).toBe('Nf3');
 });
 
 describe('sanLine', () => {
@@ -417,39 +488,79 @@ describe('boardMove', () => {
   });
 });
 
-describe('findChild', () => {
+// The line the opening page goes along. opening.test.js tests the scratch lines, through the page.
+describe('browseLine', () => {
   const tree = parseRepertoire(
-    pgnOf('1. e4 e5 *', '1. h4 g5 2. hxg5 h5 3. gxh6 Bg7 4. hxg7 Nf6 5. gxh8=N *'),
+    pgnOf(
+      '1. e4 e5 (1... c5 2. Nf3) 2. Nf3 *',
+      '1. h4 g5 2. hxg5 h5 3. gxh6 Bg7 4. hxg7 Nf6 5. gxh8=N *',
+    ),
   );
+  // The moves of the line from where it is to its end, stepping along it.
+  const movesOn = line => {
+    const moves = [];
+    for (let node = line.node; ;) {
+      line.step(1);
+      if (line.node === node) return moves.join(' ');
+      node = line.node;
+      moves.push(node.san);
+    }
+  };
 
-  test('finds the move in the tree that a board move reaches', () => {
-    const played = boardMove(START, 'e2', 'e4');
+  test('goes from the start position through the node it starts on, along its main line', () => {
+    const line = browseLine(tree, nodeAt(tree, 'e4 c5'));
 
-    expect(findChild(tree, played)).toBe(nodeAt(tree, 'e4'));
+    expect(line.node).toBe(nodeAt(tree, 'e4 c5'));
+    line.step(-5);
+    expect(line.node).toBe(tree);
+    expect(movesOn(line)).toBe('e4 c5 Nf3');
   });
 
-  test('finds an under-promotion that the board played as a promotion to a queen', () => {
-    const beforePromotion = nodeAt(tree, 'h4 g5 hxg5 h5 gxh6 Bg7 hxg7 Nf6');
-    const played = boardMove(beforePromotion.fen, 'g7', 'h8');
+  test('shows a node of the tree on the line through it', () => {
+    const line = browseLine(tree, nodeAt(tree, 'e4 c5'));
 
-    expect(played.san).toBe('gxh8=Q+');
-    expect(findChild(beforePromotion, played).san).toBe('gxh8=N');
+    line.show(nodeAt(tree, 'e4'));
+
+    expect(line.node).toBe(nodeAt(tree, 'e4'));
+    expect(movesOn(line)).toBe('e5 Nf3');
   });
 
-  test('finds the promotion to a queen, not an under-promotion the PGN gives first', () => {
+  test('plays a move of the PGN into the tree, along its main line', () => {
+    const line = browseLine(tree, tree);
+
+    line.play('e2', 'e4');
+
+    expect(line.node).toBe(nodeAt(tree, 'e4'));
+    expect(line.scratchMoves()).toEqual([]);
+    expect(movesOn(line)).toBe('e5 Nf3');
+  });
+
+  test('plays an under-promotion of the PGN, which the board plays as a queen’s', () => {
+    const line = browseLine(tree, nodeAt(tree, 'h4 g5 hxg5 h5 gxh6 Bg7 hxg7 Nf6'));
+
+    line.play('g7', 'h8');
+
+    expect(line.node.san).toBe('gxh8=N');
+  });
+
+  test('plays the promotion to a queen, not an under-promotion the PGN gives first', () => {
     const moves = '1. h4 g5 2. hxg5 h5 3. gxh6 Bg7 4. hxg7 Nf6 5.';
     const promotions = parseRepertoire(pgnOf(`${moves} gxh8=N *`, `${moves} gxh8=Q+ *`));
-    const beforePromotion = nodeAt(promotions, 'h4 g5 hxg5 h5 gxh6 Bg7 hxg7 Nf6');
+    const line = browseLine(promotions, nodeAt(promotions, 'h4 g5 hxg5 h5 gxh6 Bg7 hxg7 Nf6'));
 
-    const played = boardMove(beforePromotion.fen, 'g7', 'h8');
+    line.play('g7', 'h8');
 
-    expect(findChild(beforePromotion, played).san).toBe('gxh8=Q+');
+    expect(line.node.san).toBe('gxh8=Q+');
   });
 
-  test('finds nothing for a move that is not in the tree', () => {
-    const played = boardMove(START, 'd2', 'd4');
+  test('ends the line with a scratch move for a move that is not in the PGN', () => {
+    const line = browseLine(tree, nodeAt(tree, 'e4 e5'));
 
-    expect(findChild(tree, played)).toBeUndefined();
+    line.play('d2', 'd4');
+
+    expect(line.node).toMatchObject({ san: 'd4', scratch: true, parent: nodeAt(tree, 'e4 e5') });
+    expect(line.scratchMoves()).toEqual([line.node]);
+    expect(movesOn(line)).toBe('');
   });
 });
 

@@ -469,29 +469,55 @@ class MainActivityTest {
 
     @Test
     fun aFileTooLargePickedWhileTheAppRestartsIsRefused() {
-        // A 15 MB video picked by mistake: the activity reads one byte more than the page takes
-        // (library.js), so that the page refuses it, and no more. library.test.js checks the
-        // page's limit against the same 5 MB: the two tests keep the two limits equal.
-        val maxBytes = 5 * 1024 * 1024
+        // One byte larger than the page takes (library.js), as a video picked by mistake is by far:
+        // the activity hands over none of it, only the file's name and why. The next test hands
+        // over a file of the largest size; library.test.js checks the page's limit against the
+        // same 5 MB. The tests keep the two limits equal.
         pickAcrossARestart(
             "video.mp4",
-            write = { RandomAccessFile(it, "rw").use { file -> file.setLength(3L * maxBytes) } },
-            beforeAnswering = {
-                evaluate(
-                    """
-                    const open = window.appOpenFile;
-                    window.appOpenFile = (base64, name) => {
-                      window.handedOver = base64.length;
-                      return open(base64, name);
-                    };
-                    """
-                )
-            }
+            write = { RandomAccessFile(it, "rw").use { file -> file.setLength(MAX_BYTES + 1L) } },
+            beforeAnswering = { recordHandOver() }
         )
 
-        waitFor("window.handedOver === ${4 * ((maxBytes + 1 + 2) / 3)}") // in base64
+        waitFor("document.querySelector('dialog[open] .error')?.textContent.includes('too large')")
+        assertTrue(evaluate("window.handedOver")!!.toInt() < 100)
+    }
+
+    @Test
+    fun aFileOfTheLargestSizePickedWhileTheAppRestartsGoesToTheNewPage() {
+        pickAcrossARestart(
+            "Italian.pgn",
+            write = { it.writeText(ITALIAN.padEnd(MAX_BYTES)) },
+            beforeAnswering = { recordHandOver() }
+        )
+
+        waitFor("document.querySelector('dialog[open] textarea')?.value.length === $MAX_BYTES")
+        assertTrue(evaluate("window.handedOver")!!.toInt() > MAX_BYTES) // its bytes, in base64
+    }
+
+    @Test
+    fun aFileLargerThanTheAppsMemoryPickedWhileTheAppRestartsIsRefused() {
+        // A video of 2 GB, more than the app's memory: the activity reads one byte past the limit
+        // and no further, or it would run out of memory and report the file unreadable.
+        pickAcrossARestart(
+            "video.mp4",
+            write = { RandomAccessFile(it, "rw").use { file -> file.setLength(1L shl 31) } }
+        )
+
         waitFor("document.querySelector('dialog[open] .error')?.textContent.includes('too large')")
     }
+
+    // Records on the page how many characters the activity hands it with a file picked across a
+    // restart, as window.handedOver.
+    private fun recordHandOver() = evaluate(
+        """
+        const open = window.appOpenFile;
+        window.appOpenFile = file => {
+          window.handedOver = JSON.stringify(file).length;
+          return open(file);
+        };
+        """
+    )
 
     // Opens the Add dialog's file picker, restarts the activity with the picker open, and picks a
     // file that write() fills. beforeAnswering() runs on the restarted page, once it shows the
@@ -775,6 +801,7 @@ class MainActivityTest {
             "document.querySelector('.name').closest('button').click()"
         private const val ON_E4 = "document.querySelector('.moves .active')?.textContent === '1.e4'"
         private const val ITALIAN = "1. e4 e5 2. Nf3 Nc6 3. Bc4 *"
+        private const val MAX_BYTES = 5 * 1024 * 1024 // the largest file the page takes
 
         // Records the board's width 30 times: as soon as the page puts the board in, before any
         // frame, then at each frame. A page that starts before the activity's first layout has no

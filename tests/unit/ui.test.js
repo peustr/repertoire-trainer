@@ -21,6 +21,7 @@ import {
 } from './helpers/board.js';
 import { contrast, over, rgbOf } from './helpers/colours.js';
 import { nextFrame } from './helpers/frame.js';
+import { countResizes } from './helpers/listeners.js';
 import { freshCopy } from './helpers/modules.js';
 import { doubleText, secondTap, setWindowSize, tap } from './helpers/pages.js';
 import { START } from './helpers/positions.js';
@@ -232,6 +233,21 @@ describe('the board', () => {
     }
   });
 
+  test('does no more on a resize after the board is flipped, however often', async () => {
+    const resizes = countResizes(); // chessground follows the board's size with a ResizeObserver
+    const { el, board } = boardOnPage(320);
+    await nextFrame();
+    for (let i = 0; i < 20; i++) board.flip();
+    await nextFrame();
+
+    resizes.notified = 0;
+    el.style.width = '300px';
+    await nextFrame();
+    await nextFrame();
+
+    expect(resizes.notified).toBe(1);
+  });
+
   test("shows a node's position, marking its move and a king in check", async () => {
     const { el, board } = boardOnPage();
 
@@ -277,6 +293,19 @@ describe('the board', () => {
     expect(playedMoves()).toEqual([]);
     await playMove(el, 'e2', 'e4');
     expect(playedMoves()).toEqual(['e2e4']);
+  });
+
+  // As when another app takes the screen with a finger on the board (integration tests: a drag).
+  test('lets go of the piece a touch picked when Android cuts the touch short', async () => {
+    const { el, board } = boardOnPage();
+    board.show({ fen: START }, { movable: true });
+    await tapSquare(el, 'e2');
+    expect(squaresMarked(el, 'selected')).toEqual(['e2']);
+
+    el.dispatchEvent(new TouchEvent('touchcancel', { bubbles: true }));
+    await nextFrame();
+
+    expect(squaresMarked(el, 'selected')).toEqual([]);
   });
 
   test('draws the arrow it is given, until it shows the next position', async () => {

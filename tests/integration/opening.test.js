@@ -7,12 +7,13 @@ import {
   dragMove,
   expect,
   expectBoard,
+  finger,
   move,
   playMove,
   startWithOpening,
   test,
 } from './app.js';
-import { setPageHidden } from '../shared/page.js';
+import { framesAskedFor, setPageHidden } from '../shared/page.js';
 
 const ITALIAN = '{Main ideas} 1. e4 {King pawn} e5 (1... c5 {Sicilian} 2. Nf3) 2. Nf3 Nc6 3. Bc4 *';
 
@@ -105,6 +106,20 @@ test('explores moves that are not in the PGN', async ({ page }) => {
 
   await move(page, 'Nc6').click();
   await expect(page.locator('.scratch')).toBeEmpty();
+
+  // A drag that Android cuts short puts its piece back, and the board stops following it; as it
+  // does when the user leaves the page with a finger still on a piece.
+  const touch = await finger(page);
+  await touch.drag('d2', 'd3');
+  await expect(page.locator('piece.dragging')).toHaveCount(1);
+  await touch.cancel();
+  await expect(page.locator('piece.dragging')).toHaveCount(0);
+  expect(await page.evaluate(framesAskedFor)).toBe(0);
+  await touch.drag('d2', 'd3');
+  await expect(page.locator('piece.dragging')).toHaveCount(1);
+  await page.evaluate(() => globalThis.appBack()); // Android's back button
+  await expect(page.getByRole('heading')).toHaveText('♞Openings');
+  expect(await page.evaluate(framesAskedFor)).toBe(0);
 });
 
 test('analyses the positions with Stockfish', async ({ page }) => {

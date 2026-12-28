@@ -56,17 +56,39 @@ export async function playMove(page, from, to) {
   }
 }
 
+// Where a square's centre is on the page.
+async function pointOf(page, square) {
+  const box = await page.locator('cg-board').boundingBox();
+  const { x, y } = await board(page).evaluate(squareCentre, square);
+  return { x: box.x + x, y: box.y + y };
+}
+
 // Plays a move by dragging its piece, in steps as a finger moves.
 export async function dragMove(page, from, to) {
-  const box = await page.locator('cg-board').boundingBox();
-  const at = async square => {
-    const { x, y } = await board(page).evaluate(squareCentre, square);
-    return [box.x + x, box.y + y];
-  };
-  const [fromX, fromY] = await at(from);
-  const [toX, toY] = await at(to);
-  await page.mouse.move(fromX, fromY);
+  const [start, end] = [await pointOf(page, from), await pointOf(page, to)];
+  await page.mouse.move(start.x, start.y);
   await page.mouse.down();
-  await page.mouse.move(toX, toY, { steps: 10 });
+  await page.mouse.move(end.x, end.y, { steps: 10 });
   await page.mouse.up();
+}
+
+// A finger on the board, as Chrome's DevTools protocol sends touches: real touch events, which
+// chessground takes (it leaves out those a script makes). drag() puts it down on a square and moves
+// it to another, without lifting it; cancel() ends the touch as Android does when another app takes
+// the screen.
+export async function finger(page) {
+  const devTools = await page.context().newCDPSession(page);
+  const send = (type, touchPoints) =>
+    devTools.send('Input.dispatchTouchEvent', { type, touchPoints });
+  return {
+    async drag(from, to) {
+      const [start, end] = [await pointOf(page, from), await pointOf(page, to)];
+      await send('touchStart', [start]);
+      for (let step = 1; step <= 5; step++) {
+        const x = start.x + ((end.x - start.x) * step) / 5;
+        await send('touchMove', [{ x, y: start.y + ((end.y - start.y) * step) / 5 }]);
+      }
+    },
+    cancel: () => send('touchCancel', []),
+  };
 }

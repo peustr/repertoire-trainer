@@ -1,17 +1,8 @@
 // Opening page: the board, the move list with variations, comments, moves played to explore (a
 // scratch line when they aren't in the PGN), and Stockfish.
-import {
-  boardMove,
-  findChild,
-  gameEnd,
-  mainline,
-  moveNumber,
-  movedBy,
-  newNode,
-  position,
-  sanLine,
-} from './chess.js';
+import { browseLine, gameEnd, moveNumber, movedBy, position, sanLine } from './chess.js';
 import * as engine from './engine.js';
+import * as session from './session.js';
 import * as store from './store.js';
 import {
   h,
@@ -26,50 +17,33 @@ import {
   trySaving,
 } from './ui.js';
 
-// While the app runs, Stockfish stays on or off from one opening to the next, and each opening
-// reopens where it was left: `at` keeps, by opening id, the child indices from the start to the
-// last tree node shown. saveRemembered() keeps this in the session's storage, which a page loaded
-// anew while the app runs reads (as Back does from a page that Android restored), and in the
-// page's history entry, which comes back after Android restarts the app. The opening page saves it
-// as it changes, and app.js as each page opens.
-const remembered = JSON.parse(sessionStorage.getItem('remembered')) ||
-  pageState().remembered || { engine: false, at: {} };
-
-export function saveRemembered() {
-  sessionStorage.setItem('remembered', JSON.stringify(remembered));
-  savePageState({ remembered });
-}
-
 const SHOWN_PV_MOVES = 10; // of each Stockfish line, counting each side's move (plies)
+// The move list nests a variation's box in the box of the line it leaves, this many deep; one
+// nested deeper is written in brackets in the deepest box. Chromium's renderer ends when it lays
+// out boxes nested a few hundred deep.
+const NESTED_VARIATIONS = 8;
 
 export function renderOpening(root, opening, tree) {
-  // `line` is the line on show, from the start position to its end; a scratch line (moves that
-  // aren't in the PGN) ends it. `cursor` is the index of the node on the board.
-  let line = [];
-  let cursor = 0;
-  const followLineThrough = node => {
-    const before = [];
-    for (let n = node; n; n = n.parent) before.unshift(n);
-    line = [...before, ...mainline(node)];
-    cursor = before.length - 1;
-  };
-
-  let start = tree;
-  for (const i of remembered.at[opening.id] || []) start = start.children[i];
-  followLineThrough(start);
+  // It reopens where it was left (session.js), Stockfish on or off as it was.
+  const line = browseLine(tree, session.leftOn(opening.id, tree));
+  let engineOn = session.engineOn();
 
   const boardEl = h('div.board');
-  const board = makeBoard(boardEl, opening.colour, onMove);
+  const board = makeBoard(boardEl, opening.colour, (from, to) => {
+    line.play(from, to);
+    update();
+  });
   if (pageState().flipped) board.flip(); // the flip is kept for this visit only
   const evalFill = h('div.eval-fill');
   const evalBar = h('div.eval', {}, evalFill);
   const engineToggle = h('input', {
     type: 'checkbox',
-    checked: remembered.engine,
+    checked: engineOn,
     onchange: () => {
-      remembered.engine = engineToggle.checked;
-      if (!remembered.engine) engine.quit();
-      update(); // which saves `remembered`
+      engineOn = engineToggle.checked;
+      session.setEngineOn(engineOn);
+      if (!engineOn) engine.quit();
+      update();
     },
   });
   const engineLines = h('div.engine-lines');
@@ -90,30 +64,48 @@ export function renderOpening(root, opening, tree) {
     );
   const treeMoveButton = (node, withNumber) => {
     const button = moveButton(node, withNumber, () => {
-      followLineThrough(node);
+      line.show(node);
       update();
     });
     moveButtons.set(node, button);
     return button;
   };
-  // The moves after `node` along its main line, each variation after the move it replaces. A
-  // Black move shows its number when it starts a variation or comes right after one.
-  const renderMoves = (node, withNumber) => {
-    const buttons = [];
-    while (node.children.length) {
-      const [main, ...variations] = node.children;
-      buttons.push(treeMoveButton(main, withNumber));
-      for (const variation of variations) {
-        buttons.push(
-          h('span.variation', {}, treeMoveButton(variation, true), renderMoves(variation, false)),
-        );
+  // The move list: the main line, each variation after the move it replaces, in a box of its own
+  // (NESTED_VARIATIONS). A Black move shows its number when it starts a variation or comes right
+  // after one. It keeps a list of what is still to add, the next last, rather than calling itself
+  // for each variation, so that variations nested any deep have room. An entry adds the moves
+  // after `node` along its main line, or a `variation` and the moves after it, into `box`; or
+  // `text` to it.
+  const toAdd = [{ node: tree, box: moveList, depth: 0 }];
+  while (toAdd.length) {
+    const { node, variation, text, box, depth, withNumber } = toAdd.pop();
+    if (text) {
+      box.append(text);
+    } else if (variation) {
+      const nested = depth < NESTED_VARIATIONS;
+      const variationBox = nested ? box.appendChild(h('span.variation')) : box;
+      if (!nested) {
+        box.append('(');
+        toAdd.push({ text: ')', box });
       }
-      withNumber = variations.length > 0;
-      node = main;
+      variationBox.append(treeMoveButton(variation, true));
+      toAdd.push({ node: variation, box: variationBox, depth: depth + 1 });
+    } else {
+      let last = node;
+      let numbered = withNumber;
+      while (last.children.length) {
+        const [main, ...variations] = last.children;
+        box.append(treeMoveButton(main, numbered));
+        if (variations.length) {
+          toAdd.push({ node: main, box, depth, withNumber: true });
+          for (const v of variations.reverse()) toAdd.push({ variation: v, box, depth });
+          break;
+        }
+        numbered = false;
+        last = main;
+      }
     }
-    return buttons;
-  };
-  moveList.append(...renderMoves(tree, false));
+  }
 
   root.append(
     pageHeader(
@@ -134,15 +126,15 @@ export function renderOpening(root, opening, tree) {
       'div.controls',
       {},
       h('button', { 'aria-label': 'Flip board', onclick: flip }, icon('flip')),
-      h('button', { 'aria-label': 'Previous move', onclick: () => moveCursor(-1) }, icon('back')),
-      h('button', { 'aria-label': 'Next move', onclick: () => moveCursor(1) }, icon('next')),
+      h('button', { 'aria-label': 'Previous move', onclick: () => step(-1) }, icon('back')),
+      h('button', { 'aria-label': 'Next move', onclick: () => step(1) }, icon('next')),
       h('button.primary', { onclick: () => openPage('drill', opening.id) }, 'Train'),
     ),
     h('div.panel', {}, h('div.info', {}, engineLines, comment, scratchBox), moveListBox),
   );
 
-  function moveCursor(delta) {
-    cursor = Math.max(0, Math.min(line.length - 1, cursor + delta));
+  function step(delta) {
+    line.step(delta);
     update();
   }
 
@@ -151,95 +143,100 @@ export function renderOpening(root, opening, tree) {
     savePageState({ flipped: board.orientation() !== opening.colour });
   }
 
-  // A move on the board follows the PGN where it can, into the tree; after a step back in a
-  // scratch line, its next move played again keeps the line. Any other move starts a scratch line,
-  // or continues one from the board's position, dropping what came after.
-  function onMove(from, to) {
-    const node = line[cursor];
-    const played = boardMove(node.fen, from, to);
-    let next = findChild(node, played);
-    if (!next && line[cursor + 1]?.fen === played.fen) next = line[cursor + 1];
-    if (!next) next = { ...newNode(node, played), scratch: true };
-    if (line[cursor + 1] !== next) {
-      line = [...line.slice(0, cursor + 1), next, ...(next.scratch ? [] : mainline(next))];
-    }
-    cursor++;
-    update();
-  }
-
-  // Shows the node at the cursor: on the board, to Stockfish, in the move lists and in the saved
-  // state. Stockfish's lines, the comment and the scratch line come first, so that the move list
-  // is scrolled once they have taken their room above it.
+  // Shows the node on show in the line: on the board, to Stockfish, in the move lists and in what
+  // the session remembers. Stockfish's lines, the comment and the scratch line come first, so that
+  // the move list is scrolled once they have taken their room above it.
   let shownNode; // the node update() showed last
   function update() {
-    const node = line[cursor];
+    const node = line.node;
     let treeNode = node; // the node itself, or in a scratch line the PGN move it leaves from
     while (treeNode.scratch) treeNode = treeNode.parent;
     board.show(node, { movable: true });
     showComment(comment, node.comment);
     makeRoomForEngine();
     analyse(node);
-    showScratchLine(node, node !== shownNode);
+    showScratchLine(node);
     markTreeMove(node, treeNode);
+    keepMovesInView();
+    // On the shortest screens the page itself scrolls, to a scratch move the board has moved to.
+    // Switching Stockfish on or saving its settings leaves it where it is, as the finger is on the
+    // header.
+    if (node !== shownNode)
+      scratchBox.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
     remember(treeNode);
     shownNode = node;
   }
 
-  // Lists the scratch moves of the line, if any, marking the one on the board and keeping it in
-  // view in its box, which scrolls; and, if the board has `moved` to it, in the window.
-  function showScratchLine(node, moved) {
-    const scratchMoves = line.filter(n => n.scratch);
-    scratchBox.replaceChildren();
-    if (scratchMoves.length) {
-      const buttons = scratchMoves.map((n, i) => {
-        const button = moveButton(n, i === 0, () => {
-          cursor = line.indexOf(n);
-          update();
-        });
-        button.classList.toggle('active', n === node);
-        return button;
-      });
-      scratchBox.append(h('span.caption', {}, 'Not in the PGN'), ...buttons);
+  // Lists the scratch moves of the line, if any, marking the one on the board. The list is made
+  // anew only when the line's scratch moves change: a scratch move tapped stays the same button,
+  // which keeps the focus, as a button of the move list does (for TalkBack, or a keyboard).
+  let scratchButtons = new Map(); // each scratch move listed, and its button
+  function showScratchLine(node) {
+    const scratchMoves = line.scratchMoves();
+    if (
+      scratchMoves.length !== scratchButtons.size ||
+      !scratchMoves.every(n => scratchButtons.has(n))
+    ) {
+      scratchButtons = new Map(
+        scratchMoves.map((n, i) => [
+          n,
+          moveButton(n, i === 0, () => {
+            line.show(n);
+            update();
+          }),
+        ]),
+      );
+      scratchBox.replaceChildren();
+      if (scratchMoves.length) {
+        scratchBox.append(h('span.caption', {}, 'Not in the PGN'), ...scratchButtons.values());
+      }
     }
-    const active = scratchBox.querySelector('.active');
-    // On the move of the PGN that the line leaves, its first move, as the caption takes a row of
-    // its own at a large font size.
-    keepInView(scratchBox, active || scratchBox.querySelector('button'));
-    // On the shortest screens the page itself scrolls. Switching Stockfish on or saving its
-    // settings leaves it where it is, as the finger is on the header.
-    if (moved) active?.scrollIntoView({ block: 'nearest' });
+    for (const [n, button] of scratchButtons) button.classList.toggle('active', n === node);
   }
 
   // Marks the node on the board in the move list; in a scratch line, outlines instead the move
-  // of the PGN where the line leaves it, and keeps that one in view.
+  // of the PGN where the line leaves it.
+  let markedButton = null; // the move list's button marked last: none at the start position
   function markTreeMove(node, treeNode) {
-    for (const el of moveList.querySelectorAll('.active, .left-from')) {
-      el.classList.remove('active', 'left-from');
-    }
-    moveButtons.get(node)?.classList.add('active');
-    if (treeNode !== node) moveButtons.get(treeNode)?.classList.add('left-from');
-    keepInView(moveListBox, moveButtons.get(treeNode));
+    markedButton?.classList.remove('active', 'left-from');
+    markedButton = moveButtons.get(treeNode) ?? null;
+    markedButton?.classList.add(node === treeNode ? 'active' : 'left-from');
   }
 
-  // Keeps the tree node to reopen the opening on, and saves it with the rest of `remembered`,
-  // Stockfish's state.
+  // Keeps in view, each in its box, which scrolls, the move on the board in the scratch line (on
+  // the move of the PGN that the line leaves, its first move, as the caption takes a row of its
+  // own at a large font size) and the move marked in the move list. It does so after update(),
+  // and when the move list's box, or the move list in it, changes size: as the window does, or as
+  // the moves wrap anew when the app's font arrives in place of the one shown until then. (The
+  // scratch line's box keeps its size as the window changes: the board's gives way.)
+  function keepMovesInView() {
+    keepInView(
+      scratchBox,
+      scratchBox.querySelector('.active') || scratchBox.querySelector('button'),
+    );
+    keepInView(moveListBox, markedButton);
+  }
+  const resizes = new ResizeObserver(keepMovesInView);
+  for (const el of [moveListBox, moveList]) resizes.observe(el);
+
+  // Remembers the tree node to reopen the opening on, when it changes.
+  let rememberedNode = null;
   function remember(treeNode) {
-    const indices = [];
-    for (let n = treeNode; n.parent; n = n.parent) indices.unshift(n.parent.children.indexOf(n));
-    remembered.at[opening.id] = indices;
-    saveRemembered();
+    if (treeNode === rememberedNode) return;
+    rememberedNode = treeNode;
+    session.setLeftOn(opening.id, treeNode);
   }
 
   // Shows the eval bar while Stockfish is on, and makes room for its lines (style.css): a row for
   // each line from the start, so that their box doesn't grow as they arrive.
   function makeRoomForEngine() {
-    evalBar.hidden = !remembered.engine;
-    root.classList.toggle('engine', remembered.engine);
+    evalBar.hidden = !engineOn;
+    root.classList.toggle('engine', engineOn);
     root.style.setProperty('--rows', engine.settings().lines);
   }
 
   function analyse(node) {
-    if (!remembered.engine) {
+    if (!engineOn) {
       engineLines.replaceChildren();
       return;
     }
@@ -318,6 +315,7 @@ export function renderOpening(root, opening, tree) {
   return () => {
     engine.quit();
     board.destroy();
+    resizes.disconnect();
   };
 }
 

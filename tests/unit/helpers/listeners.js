@@ -1,6 +1,23 @@
-// Keeps count of the event listeners on some targets (such as window and document), to show that
-// a page takes off what it put there.
+// Keeps count of the event listeners on some targets (such as window and document), and of the
+// calls of resize observers, to show that a page takes off what it put there.
 import { vi } from 'vitest';
+
+// From now on, counts the calls of the resize observers made: `resizes.notified`.
+export function countResizes() {
+  const resizes = { notified: 0 };
+  vi.stubGlobal(
+    'ResizeObserver',
+    class extends ResizeObserver {
+      constructor(callback) {
+        super((...args) => {
+          resizes.notified++;
+          callback(...args);
+        });
+      }
+    },
+  );
+  return resizes;
+}
 
 // From now on, notes each listener added to one of `targets` and forgets it once removed. Returns
 // a function that lists the listeners still on, as "document mousemove".

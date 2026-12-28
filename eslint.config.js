@@ -12,6 +12,8 @@ export default [
     files: ['web/**/*.js', 'tests/unit/**/*.js', 'tests/shared/**/*.js'],
     languageOptions: { globals: globals.browser },
   },
+  // gc(), which vitest.config.js gives the unit tests that measure memory.
+  { files: ['tests/unit/**/*.js'], languageOptions: { globals: { gc: 'readonly' } } },
   {
     files: ['scripts/**/*.js', 'tests/integration/**/*.js', '*.config.js'],
     languageOptions: { globals: globals.node },

@@ -2,11 +2,12 @@
 // left. The app starts once, as it does in the WebView, rendering into #app.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { renderOpening } from '../../web/js/opening.js';
 import * as store from '../../web/js/store.js';
 import { openPage } from '../../web/js/ui.js';
 import { playMove } from './helpers/board.js';
-import { watchListeners } from './helpers/listeners.js';
-import { freshCopy } from './helpers/modules.js';
+import { nextFrame } from './helpers/frame.js';
+import { countResizes, watchListeners } from './helpers/listeners.js';
 import { button, openingOf, secondTap, showPage, tap } from './helpers/pages.js';
 import { fakeStockfish } from './helpers/stockfish.js';
 
@@ -30,15 +31,13 @@ function addItalian() {
 }
 
 const heading = () => app.querySelector('h1').textContent;
-// Switches Stockfish on, unless opening.js remembers it on from another test.
 async function switchStockfishOn() {
   const stockfishSwitch = page.getByRole('checkbox', { name: 'Stockfish' });
-  if (!stockfishSwitch.element().checked) await stockfishSwitch.click();
+  await stockfishSwitch.click();
   await expect.element(stockfishSwitch).toBeChecked();
 }
 const shownPage = () => app.classList[0]; // app.js names the page in #app's first class
 
-// Stockfish stays on from one opening to the next while the app runs, as it may from test to test.
 let stockfish;
 beforeEach(() => {
   stockfish = fakeStockfish();
@@ -118,14 +117,22 @@ test('removes the listeners a page added, and ends Stockfish, when the page is l
     [document, 'document'],
     [document.body, 'body'],
   ]);
+  const resizes = countResizes();
 
   go(`#/opening/${id}`);
   expect(listenersOn()).not.toEqual([]); // the board's, which follow drags and resizes
   await switchStockfishOn();
+  await nextFrame();
+  await nextFrame(); // the page's resize observers have been told its sizes
+  expect(resizes.notified).not.toBe(0);
   go(`#/drill/${id}`);
   go('#/');
+  resizes.notified = 0;
+  await nextFrame();
+  await nextFrame(); // a resize observer still observing is told of the elements that went
 
   expect(listenersOn()).toEqual([]);
+  expect(resizes.notified).toBe(0);
   expect(stockfish.worker.terminated).toBe(true);
 });
 
@@ -165,8 +172,26 @@ test('closes a dialog the page left open when the address changes', async () => 
   await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
 });
 
-// When Android restarts the app on the library, session storage is gone and opening.js starts
-// again from the library's history entry (opening.js, remembered).
+test('shows an opening added with the id of a deleted one, from its own start', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 28)); // ids are the time of adding
+  const id = addItalian();
+  go(`#/opening/${id}`);
+  await button('Next move').click(); // which the session remembers
+  go('#/');
+  await button('Delete').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  store.addOpening({ name: 'Queen’s Gambit', colour: 'white', ...SUMMARY }, '1. d4 d5 2. c4 *');
+  expect(store.openings().at(-1).id).toBe(id);
+
+  go(`#/opening/${id}`);
+
+  expect(heading()).toBe('Queen’s Gambit');
+  expect(app.querySelector('.moves').textContent).toBe('1.d4d52.c4');
+  expect(app.querySelector('.moves .active')).toBeNull();
+});
+
+// When Android restarts the app on the library, session storage is gone and what was remembered
+// comes from the library's history entry (session.js).
 test('reopens an opening where it was left after a restart on the library', async () => {
   const id = addItalian();
   go(`#/opening/${id}`);
@@ -174,7 +199,6 @@ test('reopens an opening where it was left after a restart on the library', asyn
   go('#/');
 
   sessionStorage.clear();
-  const { renderOpening } = await freshCopy('opening.js');
   const [opening, tree] = openingOf(ITALIAN_PGN);
   const { root } = showPage('opening', renderOpening, { ...opening, id }, tree);
 
@@ -184,7 +208,7 @@ test('reopens an opening where it was left after a restart on the library', asyn
 test('opens the library for a file chosen during an Android restart, from an opening', async () => {
   go(`#/opening/${addItalian()}`); // opened while the file was being read
 
-  expect(window.appOpenFile(btoa(ITALIAN_PGN), 'Italian.pgn')).toBe(true);
+  expect(window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) })).toBe(true);
 
   expect(shownPage()).toBe('library');
   expect(location.hash).toBe('#/');

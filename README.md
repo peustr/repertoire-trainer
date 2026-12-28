@@ -23,17 +23,18 @@ web/                             the web app, copied into the APK's assets
   js/library.js                   library page: list, add, rename, delete
   js/opening.js                   opening page: board, move list, scratch line, Stockfish
   js/drill.js                     drill page
-  js/chess.js                     PGN to move tree, lines, SAN (on top of chessops)
+  js/chess.js                     PGN to move tree, lines, the opening page's line, SAN (chessops)
   js/engine.js                    Stockfish in a Web Worker
+  js/session.js                   what the app keeps while it runs: the last tree, `remembered`
   js/store.js                     everything saved in localStorage
   js/ui.js                        DOM helpers, dialogs, navigation, the board (chessground)
   vendor/                         the libraries, copied by `npm run vendor` (not in git)
 scripts/vendor.js                copies the libraries' browser files into web/vendor/
 scripts/serve.js                 serves web/ for development and the integration tests
-tests/unit/                      unit tests, one file per module of web/js, and their helpers
+tests/unit/                      unit tests of web/js's modules, and their helpers
 tests/integration/               integration tests, one per workflow, and their helpers
 tests/shared/board.js            reads the board's pieces and arrows, for both kinds of test
-tests/shared/page.js             makes the page look hidden or shown, for both kinds of test
+tests/shared/page.js             hides or shows the page, counts its frames, for both kinds of test
 tests/fixtures/                  a PGN file to import
 vitest.config.js                 runs the unit tests
 playwright.config.js             runs the integration tests
@@ -56,8 +57,8 @@ Workers and WebAssembly don't load from `file://`. It also:
   but not a history of more than 100 KB, as a long PGN in the Add dialog makes, which Android
   would end the app for: the page then starts again on the library;
 - reads a file picked across a restart, or after the page's process ended, off the main thread,
-  and hands the page at most 5 MB and one byte of it, so that the page refuses a larger file as it
-  does any other (`library.js`);
+  and hands it to the page; of a file larger than the page takes (5 MB, `library.js`), it reads
+  one byte more than that and tells the page only that the file is too large;
 - pauses the WebView while the app is out of sight, and destroys it when the activity ends;
 - turns off the WebView's access to `content://` addresses, which the page doesn't need;
 - starts a new page if Android ends the page's process (to free memory) or it crashes: at once and
@@ -74,11 +75,11 @@ object that the activity adds:
 
 - `appBack()`: the activity calls it on back. It returns `false` on the library, so the app
   closes.
-- `appOpenFile(base64, fileName)`: the activity calls it with a file picked while Android
-  restarted the app or ended the page's process, and keeps the file until it returns `true`, or
-  until the page opens the picker again. It opens the library, if another page shows, and the Add
-  dialog with the file, in place of any dialog open; when `base64` is `null`, the dialog says the
-  file couldn't be read.
+- `appOpenFile(file)`: the activity calls it with a file picked while Android restarted the app
+  or ended the page's process, and keeps the file until it returns `true`, or until the page opens
+  the picker again. `file` is `{ name, base64 }`, its bytes in base64, or `{ name, error }`, where
+  `error` is `'tooLarge'` or `'unreadable'`. It opens the library, if another page shows, and the
+  Add dialog with the file, in place of any dialog open, which says so for an error.
 - `appGestureZones(left, right)`: the activity calls it when how far the back gesture reaches in
   from each side changes, in CSS pixels.
 - `android.gestureZones()`: the page asks the activity that as it starts (`app.js`), as the
@@ -95,11 +96,12 @@ names (`chessground`, `chessops/…`) to `web/vendor/` with an import map.
 Any other address is replaced with the library's. Each page renders into `#app` and returns a
 function that frees what it holds (the board's listeners, Stockfish, timers); the router calls it
 before the next page. A page keeps its progress (a drill's line, the board's flip) in its history
-entry with `savePageState()`, and the router copies into every page's entry what the opening page
-remembers between visits (Stockfish on or off, the move each opening was left at), so that both
-come back after Android restarts the app. The opening page also keeps what it remembers in the
-session's storage, which a page loaded anew while the app runs reads: Back from a page that
-Android restored loads the page before it anew.
+entry with `savePageState()`, and the router copies into every page's entry what the app remembers
+between visits (`session.js`: Stockfish on or off, the move each opening was left at), so that both
+come back after Android restarts the app. `session.js` also keeps it in the session's storage,
+which a page loaded anew while the app runs reads: Back from a page that Android restored loads the
+page before it anew. It holds the move tree of the opening shown last too, which its opening and
+drill pages share, and forgets both for an opening that is deleted.
 
 `chess.js` reads a PGN in English notation, as Lichess, chess.com and ChessBase export it, with
 chessops, and merges all its games into one move tree; the comment above `newNode()` describes a
@@ -107,6 +109,14 @@ node. A line is a path from the start to a leaf. Illegal moves, and games that s
 position, are left out and reported. Comments keep their text, without commands such as Lichess's
 arrows and clock times, each comment on a line of its own, and the move list shows the
 annotation symbols of Lichess's study editor.
+
+The board promotes a pawn to a queen. A promotion played between the same squares as an
+under-promotion in the PGN plays that under-promotion, on the opening page and in the drill
+(`playsMove()`).
+
+The opening page's move list nests each variation in the box of the line it leaves, 8 deep, and
+writes a variation nested deeper in brackets in the deepest box: Chromium's renderer ends when it
+lays out boxes nested a few hundred deep.
 
 ### Stored data
 
@@ -120,8 +130,8 @@ key (`store.js`):
 - `pgn:<id>`: an opening's PGN, as it was added. It is read only when the opening is opened.
 - `engine`: Stockfish's settings, `{ depth, lines, memory }`, once they have been changed.
 
-What the opening page remembers between visits, `remembered`, is kept only until the app is closed,
-in the session's storage and in the pages' history entries (see above).
+What the app remembers between visits, `remembered` (`session.js`), is kept only until the app is
+closed, in the session's storage and in the pages' history entries (see above).
 
 The data belongs to the page's origin, `https://appassets.androidplatform.net` (`MainActivity.kt`):
 a change of domain would leave every user's openings behind.
@@ -138,9 +148,10 @@ engine uses one core whatever the phone has.
 The worker starts with the first position Stockfish analyses while the app is in sight. It is
 ended, freeing its memory, when Stockfish is switched off, when the opening page is left and when
 its settings are saved with a change. While it runs, a position searched to the end isn't searched
-again: going back to it, or reaching it by another move order, shows its lines at once. A search
-stops while the app is out of sight, and its position is searched again when the app is back. The
-settings dialog (the sliders icon next to the switch) sets:
+again: going back to it, or reaching it by another move order with as many moves since the last
+capture or pawn move, shows its lines at once. A search stops while the app is out of sight, and
+its position is searched again when the app is back. The settings dialog (the sliders icon next to
+the switch) sets:
 
 | Setting | Default | Choices                   | What it does                                     |
 | ------- | ------- | ------------------------- | ------------------------------------------------ |
@@ -189,10 +200,10 @@ in headless Chromium, the browser engine of Android's WebView.
 
 - **Unit tests** (`tests/unit/`, with Vitest's browser mode) test each module of `web/js` through
   what the user sees and does: the page's text, the board's pieces and arrows, taps and typing.
-  The tests of `chess.js`, `store.js` and `engine.js`, which show nothing, call their functions.
-  A fake worker answers in place of Stockfish, and fake timers stand in for the app's pauses. They
-  must cover every line, statement, branch and function of `web/js`: `npm run test:unit`, which
-  measures that, fails below 100%.
+  The tests of `chess.js`, `store.js` and `engine.js`, which show nothing, call their functions;
+  `session.js` is tested through the pages that use it. A fake worker answers in place of
+  Stockfish, and fake timers stand in for the app's pauses. They must cover every line, statement,
+  branch and function of `web/js`: `npm run test:unit`, which measures that, fails below 100%.
 - **Integration tests** (`tests/integration/`, with Playwright) run each workflow of the app once,
   from start to end, on a phone-sized screen, against the app as `scripts/serve.js` serves it, with
   the real Stockfish: adding an opening from a PGN file, adding one from pasted PGN, renaming,
@@ -260,7 +271,9 @@ it builds then won't install over the earlier ones.
 Every push to `main` runs `.github/workflows/apk.yml`: it lints the code, runs the tests, builds
 the release APK and puts it in the GitHub release tagged `latest`, as `repertoire-trainer.apk`.
 Install it from the release page on the phone; each new APK installs over the last one and keeps
-the openings.
+the openings. The new APK is uploaded beside the last one first, under a name of its own, and
+takes the name `repertoire-trainer.apk` once it downloads whole. No APK is deleted until the new
+one is in the release, so a run that fails leaves one to install.
 
 When tests fail, the run's page offers what they left to download: `test-results` (Playwright's
 traces and Vitest's screenshots) and `activity-test-results` (the activity tests' report and the

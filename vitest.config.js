@@ -33,7 +33,10 @@ export default defineConfig({
     browser: {
       enabled: true,
       headless: true,
-      provider: playwright(),
+      // gc() and exact heap sizes (performance.memory), for the tests that measure memory.
+      provider: playwright({
+        launchOptions: { args: ['--js-flags=--expose-gc', '--enable-precise-memory-info'] },
+      }),
       instances: [{ browser: 'chromium' }],
       viewport: { width: 390, height: 844 },
     },
