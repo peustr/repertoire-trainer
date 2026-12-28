@@ -205,10 +205,11 @@ export function renderOpening(root, opening, tree) {
 
   // Keeps in view, each in its box, which scrolls, the move on the board in the scratch line (on
   // the move of the PGN that the line leaves, its first move, as the caption takes a row of its
-  // own at a large font size) and the move marked in the move list. It does so after update(),
-  // and when the move list's box, or the move list in it, changes size: as the window does, or as
-  // the moves wrap anew when the app's font arrives in place of the one shown until then. (The
-  // scratch line's box keeps its size as the window changes: the board's gives way.)
+  // own at a large font size) and the move marked in the move list. It does so after update();
+  // when the move list's box changes size, as the window does (the scratch line's box keeps its
+  // size: the board's gives way); when the move list in it does, as the moves wrap anew; and when
+  // a font arrives, the app's in place of the one shown until then: the moves wrap anew in it,
+  // which can take the marked move to another row though neither box changes size.
   function keepMovesInView() {
     keepInView(
       scratchBox,
@@ -218,6 +219,7 @@ export function renderOpening(root, opening, tree) {
   }
   const resizes = new ResizeObserver(keepMovesInView);
   for (const el of [moveListBox, moveList]) resizes.observe(el);
+  document.fonts.addEventListener('loadingdone', keepMovesInView);
 
   // Remembers the tree node to reopen the opening on, when it changes.
   let rememberedNode = null;
@@ -316,6 +318,7 @@ export function renderOpening(root, opening, tree) {
     engine.quit();
     board.destroy();
     resizes.disconnect();
+    document.fonts.removeEventListener('loadingdone', keepMovesInView);
   };
 }
 

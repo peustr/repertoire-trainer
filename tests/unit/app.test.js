@@ -116,6 +116,7 @@ test('removes the listeners a page added, and ends Stockfish, when the page is l
     [window, 'window'],
     [document, 'document'],
     [document.body, 'body'],
+    [document.fonts, 'fonts'],
   ]);
   const resizes = countResizes();
 

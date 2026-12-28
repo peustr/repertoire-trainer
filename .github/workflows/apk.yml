@@ -184,14 +184,17 @@ jobs:
           name: apk
 
       # The release keeps the last APK until the new one is uploaded beside it, under a name no
-      # other run uses, and downloads whole. Then every other file in the release is deleted, the
-      # new one takes the name repertoire-trainer.apk, the notes name its commit, and the "latest"
-      # tag moves to that commit. No upload replaces an APK, and none is deleted until the new one
-      # is in the release, so a run that fails at any point leaves an APK to install; the next run
-      # deletes what it left beside it. The tag moves last, so that the APK and the notes are in
-      # place even if GitHub refuses it: GitHub refuses the workflow's token a release on a commit
-      # that changes a workflow file unless a branch points at the commit, as main does here, and
-      # may apply the same rule to moving a tag.
+      # other run uses, and downloads whole. Then the last APK is renamed
+      # repertoire-trainer-previous.apk, the new one takes the name repertoire-trainer.apk (or, if
+      # it can't, the last one takes it back), the notes name the new one's commit, the last one
+      # is deleted, and the "latest" tag moves to that commit. No upload replaces an APK, and
+      # apart from what earlier runs left, none is deleted until the new one has its name, so a run
+      # that fails at any point leaves an APK to install; the next run deletes what it left. The
+      # workflow touches only the files named repertoire-trainer*.apk: any other file in the
+      # release stays. The tag moves last, so that the APK and the notes are in place even if
+      # GitHub refuses it: GitHub refuses the workflow's token a release on a commit that changes a
+      # workflow file unless a branch points at the commit, as main does here, and may apply the
+      # same rule to moving a tag.
       - name: Put the APK in the "latest" release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -205,6 +208,7 @@ jobs:
             exit 0
           fi
           apk=repertoire-trainer.apk
+          backup=repertoire-trainer-previous.apk
           next="repertoire-trainer-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.apk" # this run's own name
           notes="Built from $GITHUB_SHA."
           mv app-release.apk "$next"
@@ -217,15 +221,27 @@ jobs:
           gh release upload latest "$next"
           gh release download latest --pattern "$next" --output uploaded.apk
           cmp uploaded.apk "$next"
-          # The REST API's ids of the release's assets that match a jq condition (gh release view
-          # gives others, GraphQL's).
-          ids() {
-            gh api "repos/$GH_REPO/releases/tags/latest" --jq ".assets[] | select($1) | .id"
-          }
-          others=$(ids ".name != \"$next\"") # on its own, to fail on an error
-          for id in $others; do gh api -X DELETE "repos/$GH_REPO/releases/assets/$id"; done
-          new=$(ids ".name == \"$next\"")
-          gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$apk" > /dev/null
+          # The release's assets, a line "<id> <name>" each, with the REST API's ids (gh release
+          # view gives others, GraphQL's).
+          assets=$(gh api "repos/$GH_REPO/releases/tags/latest" \
+            --jq '.assets[] | "\(.id) \(.name)"') # on its own, to fail on an error
+          id_of() { awk -v name="$1" '$2 == name { print $1 }' <<< "$assets"; }
+          rename() { gh api -X PATCH "repos/$GH_REPO/releases/assets/$1" -f name="$2" > /dev/null; }
+          delete() { gh api -X DELETE "repos/$GH_REPO/releases/assets/$1"; }
+          # What earlier runs left: their uploads, and a backup if the APK has its name. (If it
+          # hasn't, the backup is the last APK, which this run deletes once its own has the name.)
+          for id in $(awk -v own="$next" '$2 ~ /^repertoire-trainer-[0-9]+-[0-9]+\.apk$/ &&
+            $2 != own { print $1 }' <<< "$assets"); do delete "$id"; done
+          last=$(id_of "$backup")
+          # If a rename fails, the last APK takes its name back, unless the new one has it.
+          restore() { [ -z "$last" ] || rename "$last" "$apk"; exit 1; }
+          if [ -n "$(id_of "$apk")" ]; then
+            [ -z "$last" ] || delete "$last"
+            last=$(id_of "$apk")
+            rename "$last" "$backup" || restore
+          fi
+          rename "$(id_of "$next")" "$apk" || restore
           gh release edit latest --notes "$notes"
+          [ -z "$last" ] || delete "$last"
           gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true \
             > /dev/null

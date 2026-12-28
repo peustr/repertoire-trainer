@@ -1,5 +1,5 @@
 // library.js: the list of openings, and adding, renaming and deleting them.
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { renderLibrary } from '../../web/js/library.js';
 import * as store from '../../web/js/store.js';
@@ -8,6 +8,17 @@ import { button, doubleText, secondTap, setWindowSize, showPage, tap } from './h
 import { failWrites, limitStorage, storageUsed } from './helpers/storage.js';
 
 const ITALIAN_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bc4 (3. Bb5 a6) *';
+
+// The PGN reader, which fails while `readingFails.on` is true. No PGN is known that it fails on.
+const readingFails = vi.hoisted(() => ({ on: false }));
+vi.mock('../../web/js/chess.js', async importOriginal => {
+  const chess = await importOriginal();
+  const parseRepertoire = text => {
+    if (readingFails.on) throw new RangeError('Maximum call stack size exceeded');
+    return chess.parseRepertoire(text);
+  };
+  return { ...chess, parseRepertoire };
+});
 const SUMMARY = { lineCount: 2, illegalMoveCount: 0, skippedGameCount: 0 };
 
 const showLibrary = () => showPage('library', renderLibrary);
@@ -577,6 +588,7 @@ describe('adding an opening', () => {
     type('');
     vi.advanceTimersByTime(300);
     expect(note()).toBe('');
+    expect(document.querySelector('dialog .error').textContent).toBe('');
   });
 
   test('refuses PGN with no moves from the start position until the PGN changes', async () => {
@@ -613,6 +625,36 @@ describe('adding an opening', () => {
 
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(cards()).toEqual(['Knights\nWhite · 1 line']);
+  });
+
+  const failsToRead = () => {
+    readingFails.on = true;
+    onTestFinished(() => (readingFails.on = false));
+  };
+
+  test('says it could not read a PGN that the reader fails on, once typing pauses', async () => {
+    failsToRead();
+    showLibrary();
+    await button('Add opening').click();
+    paste(ITALIAN_PGN);
+    await pastTheNote();
+
+    expect(document.querySelector('dialog .error').textContent).toBe('Could not read this PGN.');
+  });
+
+  test('keeps the dialog, with its PGN and name, if reading fails on Add, saying so', async () => {
+    failsToRead();
+    showLibrary();
+    await button('Add opening').click();
+    await nameField().fill('Italian');
+    paste(ITALIAN_PGN);
+
+    button('Add').element().click(); // at once: before the pause after which the PGN is read
+    expect(document.querySelector('dialog .error').textContent).toBe('Could not read this PGN.');
+    expect(dialog().element().open).toBe(true);
+    expect(pgnField().element().value).toBe(ITALIAN_PGN);
+    expect(nameField().element().value).toBe('Italian');
+    expect(store.openings()).toEqual([]);
   });
 
   test('saves nothing and keeps the dialog open when storage is full, saying so', async () => {

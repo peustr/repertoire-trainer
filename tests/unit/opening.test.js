@@ -913,6 +913,44 @@ describe('reopening', () => {
     expect(isInView(moveListBox(), document.querySelector('.moves .active'))).toBe(true);
   });
 
+  // Until the app's font arrives, another shows (font-display: swap): here a narrower copy of it,
+  // for the moves up to the marked one, which then fits on the row of the move before it. In the
+  // font that arrives it starts the next row, and the move list keeps its height: neither box that
+  // the page observes changes size.
+  test('keeps the move on the board in view as the moves wrap anew in a new font', async () => {
+    await setWindowSize(400, 812);
+    const url = '/web/vendor/inter-latin-wght-normal.woff2';
+    const shownFirst = new FontFace('Shown first', `url(${url}?first)`, { sizeAdjust: '94%' });
+    const arriving = new FontFace('Arriving', `url(${url}?arriving)`);
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = ".move:not(.active ~ .move) { font-family: 'Arriving', 'Shown first' }";
+    onTestFinished(() => {
+      style.remove();
+      document.fonts.delete(shownFirst);
+      document.fonts.delete(arriving);
+    });
+    document.fonts.add(shownFirst);
+    await shownFirst.load();
+    restartWith({ at: Array(39).fill(0) }); // at 20.Nh2
+    showOpening(
+      '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O ' +
+        '9. h3 Nb8 10. d4 Nbd7 11. Nbd2 Bb7 12. Bc2 Re8 13. Nf1 Bf8 14. Ng3 g6 15. a4 c5 ' +
+        '16. d5 c4 17. Be3 Qc7 18. Qd2 Nc5 19. Bh6 Be7 20. Nh2 Nfd7 21. Ng4 *',
+    );
+    await nextFrame();
+    await nextFrame(); // the page has laid itself out
+    const marked = document.querySelector('.moves .active');
+    const listHeight = document.querySelector('.moves').offsetHeight;
+    expect(isInView(moveListBox(), marked)).toBe(true);
+
+    document.fonts.add(arriving);
+    await arriving.load();
+    await nextFrame();
+
+    expect(document.querySelector('.moves').offsetHeight).toBe(listHeight);
+    expect(isInView(moveListBox(), marked)).toBe(true);
+  });
+
   test('scrolls the move list to the move a scratch line starts from', async () => {
     restartWith({ at: Array(80).fill(0) });
     const { boardEl } = showOpening(KNIGHT_SHUFFLE);

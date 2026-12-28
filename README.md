@@ -272,8 +272,11 @@ Every push to `main` runs `.github/workflows/apk.yml`: it lints the code, runs t
 the release APK and puts it in the GitHub release tagged `latest`, as `repertoire-trainer.apk`.
 Install it from the release page on the phone; each new APK installs over the last one and keeps
 the openings. The new APK is uploaded beside the last one first, under a name of its own, and
-takes the name `repertoire-trainer.apk` once it downloads whole. No APK is deleted until the new
-one is in the release, so a run that fails leaves one to install.
+takes the name `repertoire-trainer.apk` once it downloads whole; the last one is renamed
+`repertoire-trainer-previous.apk` meanwhile, and gets its name back if the new one can't take it.
+Apart from what earlier runs left, no APK is deleted until the new one has the name, so a run that
+fails leaves one to install. The workflow changes only the release's files named
+`repertoire-trainer*.apk`.
 
 When tests fail, the run's page offers what they left to download: `test-results` (Playwright's
 traces and Vitest's screenshots) and `activity-test-results` (the activity tests' report and the

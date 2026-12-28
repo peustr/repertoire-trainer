@@ -19,6 +19,12 @@ import {
 import { linesOf, movesOf, nextMoves, nodeAt, pgnOf } from './helpers/tree.js';
 import { AFTER_E4, START } from './helpers/positions.js';
 
+// The JavaScript heap in use, once its garbage is collected (gc: see vitest.config.js).
+function heapUsed() {
+  gc();
+  return performance.memory.usedJSHeapSize;
+}
+
 // After 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5: White can castle.
 const ITALIAN = 'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
 
@@ -137,6 +143,14 @@ describe('parseRepertoire', () => {
     const branches = pgnOf('{Open Games} 1. e4 e5 *', '{Sicilian} 1. e4 c5 *');
     expect(introductionOf(branches, 'e4 e5')).toBe('Open Games');
     expect(introductionOf(branches, 'e4 c5')).toBe('Sicilian');
+    // A comment that the games' introductions share shows once.
+    const titled = pgnOf(
+      '{Study} {Overview} 1. e4 *',
+      '{Study} {Open Games} 1. e4 e5 *',
+      '{Study} {Sicilian} 1. e4 c5 *',
+    );
+    expect(introductionOf(titled, 'e4 e5')).toBe('Study\nOverview\nOpen Games');
+    expect(introductionOf(titled, 'e4 c5')).toBe('Study\nOverview\nSicilian');
   });
 
   test('keeps an introduction that many lines share once, not once for each line', () => {
@@ -154,10 +168,6 @@ describe('parseRepertoire', () => {
             `{Chapter ${chapters.length + 1}} 1. e4 ${reply.san} 2. ${second.san} ${answer.san} *`,
           );
     const study = pgnOf(`{${'An overview. '.repeat(5000)}} 1. e4 *`, ...chapters.slice(0, 1000));
-    const heapUsed = () => {
-      gc(); // see vitest.config.js
-      return performance.memory.usedJSHeapSize;
-    };
 
     const before = heapUsed();
     const tree = parseRepertoire(study);
@@ -177,8 +187,7 @@ describe('parseRepertoire', () => {
     // each game's PGN tree can go once it is merged; held all at once, they take about 170 MB.
     const game = '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 *\n\n';
     const pgn = game.repeat(Math.ceil((5 * 2 ** 20) / game.length));
-    gc(); // see vitest.config.js
-    const before = performance.memory.usedJSHeapSize;
+    const before = heapUsed();
 
     const tree = parseRepertoire(pgn);
     const grown = performance.memory.usedJSHeapSize - before; // before the garbage is collected
@@ -186,6 +195,36 @@ describe('parseRepertoire', () => {
     expect(summarize(tree).lineCount).toBe(1);
     expect(grown).toBeLessThan(40 * 2 ** 20);
   }, 60_000); // with coverage measured, as npm test does, reading 5 MB takes about 20 s
+
+  test('keeps the introduction of a game with many lines once, not once for each line', () => {
+    // 2,000 comments before the first move introduce each of the game's 2,001 lines: the main line,
+    // and the one-move variation 1. Nc3 (and so on) at each 1. Nf3.
+    const notes = Array.from({ length: 2000 }, (_, i) => `Note ${i}`);
+    const comments = notes.map(note => `{${note}}`).join(' ');
+    const pgn = `${comments} ${'Nf3 (Nc3) Nf6 Ng1 Ng8 '.repeat(2000)}*`;
+
+    const before = heapUsed();
+    const tree = parseRepertoire(pgn);
+    const grown = heapUsed() - before;
+
+    expect(lineIntroduction(lineTo(leaves(tree)[0]))).toBe(notes.join('\n'));
+    expect(lineIntroduction(lineTo(leaves(tree).at(-1)))).toBe(notes.join('\n'));
+    // Kept for each line, the comments would take 2,001 times their room.
+    expect(grown).toBeLessThan(8 * 2 ** 20);
+  });
+
+  test('keeps an introduction that many games repeat once', () => {
+    // Made by join, rather than repeat, the text is in one piece: reading it makes no copy of it.
+    const pgn = Array(50_000).fill('{An introduction} 1. e4 e5 *').join('\n\n');
+
+    const before = heapUsed();
+    const tree = parseRepertoire(pgn);
+    const grown = heapUsed() - before;
+
+    expect(lineIntroduction(lineTo(leaves(tree)[0]))).toBe('An introduction');
+    // A list of it for each game takes about 5 MB.
+    expect(grown).toBeLessThan(2 * 2 ** 20);
+  });
 
   test('reads a game of 8,000 moves, which its one line follows to the end', () => {
     const tree = parseRepertoire(`${'Nf3 Nf6 Ng1 Ng8 '.repeat(2000)}*`);

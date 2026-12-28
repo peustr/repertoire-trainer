@@ -22,8 +22,10 @@ import { kingCastlesTo, makeSquare, parseSquare, parseUci } from 'chessops/util.
 //             the games before, and in a game they come in the order of its lines as written
 //             (see addGame)
 // A node where a game's moves end (where each of its lines ends, or before a move that can't be
-// played) also has `introductions`: the comments before the first move of each game that ends
-// there, each once. A line's introduction joins those along it (lineIntroduction).
+// played) also has `introductions`: those of the games that end there, each the comments before a
+// game's first move, as shown, in a list that all the game's line ends share, as do games with the
+// same introduction. A line's introduction joins those along it, each comment once
+// (lineIntroduction).
 // The root is the start position, with no san, move or glyphs; its comment joins the comments
 // before the first move of each game. It also records what the tree leaves out: `illegalMoves`
 // lists the moves it can't play (illegal ones, and null moves), each once for the position it's
@@ -127,13 +129,15 @@ export function parseRepertoire(text) {
     skippedGames: 0,
   };
   // What the games read so far add up to: how many nodes they added; the moves that can't be
-  // played, by position and move; and the comments of each node that has some, and the
-  // introductions of the games whose moves end at a node, as sets (see collect).
+  // played, by position and move; the comments of each node that has some, as sets (see
+  // collect); the introductions of the games whose moves end at a node, as a set of lists; and
+  // each introduction's list, by its text.
   const merge = {
     nodeCount: 0,
     illegalMoves: new Map(),
     comments: new Map(),
     introductions: new Map(),
+    introductionLists: new Map(),
   };
   const initial = Chess.default();
   // The games come one at a time, so that each game's PGN tree can go once it is merged. Games of
@@ -145,8 +149,12 @@ export function parseRepertoire(text) {
         root.skippedGames++;
         return;
       }
-      collect(merge.comments, root, game.comments);
-      addGame(root, initial, game.moves.children, game.comments, merge);
+      const introduction = shownComments(game.comments);
+      collect(merge.comments, root, introduction);
+      // Games with the same introduction share one list of it.
+      const key = introduction.join('\n');
+      if (!merge.introductionLists.has(key)) merge.introductionLists.set(key, introduction);
+      addGame(root, initial, game.moves.children, merge.introductionLists.get(key), merge);
     },
     defaultHeaders,
     NaN,
@@ -165,10 +173,10 @@ export function parseRepertoire(text) {
 // game's lines as written: the main moves on from the node first, then each variation that leaves
 // them, where it starts, with the variations inside it before the next. `moves` are the chessops
 // PGN nodes of the moves played from the tree node, the main one first; `pos` is the tree node's
-// position, which stays as it is; and `gameComments` are the comments before the game's first
-// move, its introduction. Its list of lines to add, rather than a call for each variation, takes
+// position, which stays as it is; and `introduction` lists the comments before the game's first
+// move, as shown. Its list of lines to add, rather than a call for each variation, takes
 // variations nested any number deep.
-function addGame(node, pos, moves, gameComments, merge) {
+function addGame(node, pos, moves, introduction, merge) {
   const toAdd = [[node, pos, moves]]; // [tree node, position, PGN moves], the next one last
   while (toAdd.length) {
     let [last, lastPos, next] = toAdd.pop(); // the last move added, and its position
@@ -181,7 +189,11 @@ function addGame(node, pos, moves, gameComments, merge) {
       [last, lastPos] = added;
       next = main.children;
     }
-    collect(merge.introductions, last, gameComments); // the moves end at `last`
+    if (introduction.length) {
+      // the moves end at `last`: it keeps the game's list, not a copy for each line
+      if (!merge.introductions.has(last)) merge.introductions.set(last, new Set());
+      merge.introductions.get(last).add(introduction);
+    }
     for (let i = variations.length - 1; i >= 0; i--) toAdd.push(variations[i]);
   }
 }
@@ -205,8 +217,8 @@ function addMove(node, pos, pgnNode, merge) {
     node.children.push(next);
   }
   collect(merge.comments, next, [
-    ...(pgnNode.data.startingComments || []),
-    ...(pgnNode.data.comments || []),
+    ...shownComments(pgnNode.data.startingComments),
+    ...shownComments(pgnNode.data.comments),
   ]);
   const codes = next.glyphs.map(symbol => GLYPH_CODES[symbol]);
   for (const code of pgnNode.data.nags || []) {
@@ -238,12 +250,13 @@ const commentText = comment =>
     .replace(/\s+/g, ' ')
     .trim();
 
-// Adds comments, as shown, to the set that `sets` (a map from a node to a set) has for a node,
-// which gets one with its first comment: a comment that several games share is in it once.
-function collect(sets, node, comments) {
-  for (const comment of comments || []) {
-    const text = commentText(comment);
-    if (!text) continue;
+// PGN comments as shown, leaving out those that show nothing.
+const shownComments = comments => (comments || []).map(commentText).filter(Boolean);
+
+// Adds comments as shown to the set that `sets` (a map from a node to a set) has for a node, which
+// gets one with its first comment: a comment that several games share is in it once.
+function collect(sets, node, texts) {
+  for (const text of texts) {
     if (!sets.has(node)) sets.set(node, new Set());
     sets.get(node).add(text);
   }
@@ -279,7 +292,11 @@ export function lineTo(node) {
 // along it (see newNode), in the order they end, the shortest game first, each once.
 export function lineIntroduction(line) {
   const introductions = new Set();
-  for (const node of line) for (const text of node.introductions || []) introductions.add(text);
+  for (const node of line) {
+    for (const introduction of node.introductions || []) {
+      for (const text of introduction) introductions.add(text);
+    }
+  }
   return joinComments(introductions);
 }
 

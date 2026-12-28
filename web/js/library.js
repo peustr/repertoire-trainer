@@ -175,6 +175,7 @@ async function readText(file) {
 
 const UNREADABLE = 'Could not read this file.';
 const TOO_LARGE = 'This file is too large to be a PGN of openings.';
+const UNREADABLE_PGN = 'Could not read this PGN.';
 
 // A chosen file's text, or the message that says why it can't be added.
 async function readPgnFile(file) {
@@ -229,13 +230,23 @@ function showAddDialog(done) {
   const errorBox = h('p.error');
 
   // The PGN is read once per text: the note on what it leaves out and the saving share the reading.
+  // The tree is null if the reader fails, which no PGN is known to make it do.
   let parsed = { text: null, tree: null };
   const readPgn = () => {
-    if (parsed.text !== pgn.value) parsed = { text: pgn.value, tree: parseRepertoire(pgn.value) };
+    if (parsed.text !== pgn.value) {
+      parsed = { text: pgn.value, tree: null };
+      try {
+        parsed.tree = parseRepertoire(pgn.value);
+      } catch (error) {
+        console.error(error);
+      }
+    }
     return parsed.tree;
   };
   const showWarning = afterPause(() => {
-    warning.textContent = pgn.value.trim() ? leftOutDetails(readPgn()) : '';
+    const tree = pgn.value.trim() ? readPgn() : null;
+    warning.textContent = tree ? leftOutDetails(tree) : '';
+    if (pgn.value.trim() && !tree) showError(UNREADABLE_PGN);
   }, READ_DELAY_MS);
   const pgnChanged = () => {
     errorBox.textContent = '';
@@ -315,14 +326,15 @@ function showAddDialog(done) {
   });
 
   const form = dialog.querySelector('form');
+  // The dialog closes once the opening is saved, and not otherwise: its PGN stays to change.
   form.addEventListener('submit', event => {
+    event.preventDefault();
     const tree = readPgn();
+    if (!tree) return showError(UNREADABLE_PGN);
     if (!tree.children.length) {
-      event.preventDefault();
-      showError(
+      return showError(
         'No moves found. Choose a PGN file or paste PGN that starts from the initial position.',
       );
-      return;
     }
     const entry = {
       name: name.value.trim(),
@@ -330,8 +342,10 @@ function showAddDialog(done) {
       ...summarize(tree),
     };
     const message = 'There is not enough storage space left for this PGN.';
-    if (trySaving(() => store.addOpening(entry, pgn.value), errorBox, message)) done();
-    else event.preventDefault();
+    if (trySaving(() => store.addOpening(entry, pgn.value), errorBox, message)) {
+      dialog.close();
+      done();
+    }
   });
   return { load, showError };
 }
