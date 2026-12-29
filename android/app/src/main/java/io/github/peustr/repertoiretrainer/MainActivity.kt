@@ -5,8 +5,6 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Parcel
-import android.provider.OpenableColumns
-import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -22,13 +20,12 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.os.BundleCompat
+import androidx.activity.viewModels
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LiveData
 import androidx.webkit.WebViewAssetLoader
-import java.io.ByteArrayOutputStream
-import org.json.JSONObject
 
 // Hosts the web app, bundled as assets and served from START_URL (ES modules, Web Workers and
 // WebAssembly don't load from file://). The page has four hooks for this activity:
@@ -42,15 +39,12 @@ class MainActivity : ComponentActivity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
     // The picker can outlive the page that opened it. If the new page loads behind the picker,
-    // wait for the choice before reading a previous file again. Only cancellation keeps that file.
+    // wait for the choice before delivering the previous file. Only cancellation keeps that file.
     private var pickerOpen = false
 
-    // A file picked while Android restarted the app or the page, waiting for the new page to take
-    // it (sendFileToReloadedPage).
-    private var fileForReloadedPage: Uri? = null
-
-    // Set while that file is read and handed over, so that it is sent once at a time.
-    private var sendingFile = false
+    // The file survives a restart. Only this page's subscription to it belongs to the activity.
+    private val pickedFile by viewModels<PickedFile>()
+    private var delivery: LiveData<String>? = null
 
     // Set once the page has loaded and can take the file; cleared when the page's process ends.
     private var pageLoaded = false
@@ -82,7 +76,7 @@ class MainActivity : ComponentActivity() {
             if (callback != null) {
                 callback.onReceiveValue(uri?.let { arrayOf(it) })
             } else {
-                if (uri != null) fileForReloadedPage = uri
+                if (uri != null) pickedFile.select(uri)
                 sendFileToReloadedPage()
             }
         }
@@ -145,9 +139,6 @@ class MainActivity : ComponentActivity() {
         // back where it was: each page keeps its progress in its history entry.
         pageState = savedInstanceState?.getBundle(PAGE_STATE)
         pickerOpen = savedInstanceState?.getBoolean(PICKER_OPEN) == true
-        fileForReloadedPage = savedInstanceState?.let {
-            BundleCompat.getParcelable(it, PICKED_FILE, Uri::class.java)
-        }
         // The restored page can start before the new insets come: it starts with the back gesture's
         // zones as they were.
         savedInstanceState?.getFloatArray(GESTURE_ZONES)?.let { (left, right) ->
@@ -188,73 +179,39 @@ class MainActivity : ComponentActivity() {
         }
         outState.putBundle(PAGE_STATE, pageState)
         outState.putBoolean(PICKER_OPEN, pickerOpen)
-        outState.putParcelable(PICKED_FILE, fileForReloadedPage)
         outState.putFloatArray(GESTURE_ZONES, floatArrayOf(gestureLeft, gestureRight))
     }
 
     // Ends the page and its process, Stockfish included, rather than leaving them to Android.
     override fun onDestroy() {
+        delivery = null
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
         super.onDestroy()
     }
 
-    // Hands a file picked across a restart to the page, once the page has loaded (appFileComing
-    // and appOpenFile in library.js): first that it is coming, so that the Add dialog says it is
-    // reading the file, then its name, and its bytes or why they aren't there. It is read off the
-    // main thread. Of a file larger than the page takes (a video picked by mistake, which could use
-    // up the app's memory), only one byte more than that is read, enough to tell: the page then
-    // says it's too large, as it does for a file chosen without a restart. The file waits until the
-    // page answers that it has it: if the page goes first (its process ended, or Android restarted
-    // the app), the activity starts again and the new page gets it. The page drops it if another
-    // file or PGN comes after it in the dialog, or the dialog closes (PageBridge.dropPickedFile).
+    // Tell the new page to show the reading indicator, then give it the file once ready.
+    // LiveData detaches this page when its activity ends. The next page can take the same result
+    // until appOpenFile has applied it or the dialog has dropped it (library.js).
     private fun sendFileToReloadedPage() {
-        if (!pageLoaded || pickerOpen || sendingFile) return
-        val uri = fileForReloadedPage ?: return
-        sendingFile = true
+        if (!pageLoaded || pickerOpen || delivery != null) return
+        val result = pickedFile.delivery(application.contentResolver) ?: return
+        delivery = result
         web.evaluateJavascript("window.appFileComing()", null)
-        Thread {
-            val bytes = runCatching { readAtMost(uri, MAX_FILE_BYTES + 1) }.getOrNull()
-            val file = JSONObject().put("name", displayName(uri) ?: "PGN")
-            when {
-                bytes == null -> file.put("error", "unreadable")
-                bytes.size > MAX_FILE_BYTES -> file.put("error", "tooLarge")
-                else -> file.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+        result.observe(this) { call ->
+            if (!pageLoaded) return@observe
+            web.evaluateJavascript(call) { applied ->
+                if (applied == "true" && delivery === result) finishDelivery()
             }
-            val call = "window.appOpenFile($file)" // up to 7 MB of text: built off the UI thread
-            runOnUiThread {
-                if (isDestroyed || !pageLoaded) return@runOnUiThread
-                if (fileForReloadedPage != uri) {
-                    sendingFile = false // the page dropped the file
-                    return@runOnUiThread
-                }
-                web.evaluateJavascript(call) { hasIt ->
-                    sendingFile = false
-                    if (hasIt == "true" && fileForReloadedPage == uri) fileForReloadedPage = null
-                }
-            }
-        }.start()
+        }
     }
 
-    // A file's first `limit` bytes. It throws, or returns null, if the file can't be read.
-    private fun readAtMost(uri: Uri, limit: Int): ByteArray? =
-        contentResolver.openInputStream(uri)?.use { input ->
-            val bytes = ByteArrayOutputStream()
-            val buffer = ByteArray(64 * 1024)
-            while (bytes.size() < limit) {
-                val read = input.read(buffer, 0, minOf(buffer.size, limit - bytes.size()))
-                if (read < 0) break
-                bytes.write(buffer, 0, read)
-            }
-            bytes.toByteArray()
-        }
-
-    private fun displayName(uri: Uri): String? = runCatching {
-        val columns = arrayOf(OpenableColumns.DISPLAY_NAME)
-        contentResolver.query(uri, columns, null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }
-    }.getOrNull()
+    private fun finishDelivery() {
+        val result = delivery ?: return
+        delivery = null
+        result.removeObservers(this)
+        pickedFile.finish(result)
+    }
 
     // Tells the page how far the back gesture reaches in from each side. A page that hasn't
     // started yet asks as it starts (PageBridge).
@@ -272,7 +229,7 @@ class MainActivity : ComponentActivity() {
         // The page dropped the file picked across a restart (library.js), which a restart then
         // doesn't bring back: one being read is no longer handed over (sendFileToReloadedPage).
         @JavascriptInterface
-        fun dropPickedFile() = runOnUiThread { fileForReloadedPage = null }
+        fun dropPickedFile() = runOnUiThread { finishDelivery() }
     }
 
     private inner class PageClient : WebViewClient() {
@@ -310,6 +267,7 @@ class MainActivity : ComponentActivity() {
         ): Boolean {
             pageProcessGone = true
             pageLoaded = false
+            delivery = null
             fileChooserCallback = null
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 pageState = null
@@ -336,9 +294,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val PAGE_STATE = "page"
         private const val PICKER_OPEN = "pickerOpen"
-        private const val PICKED_FILE = "file"
         private const val GESTURE_ZONES = "gestures"
-        private const val MAX_FILE_BYTES = 5 * 1024 * 1024 // the most the page takes (library.js)
 
         // Android ends an app whose saved state is too large to send to the system, as one of
         // 800 KB was on the emulator. The page's state is a few KB, but the library's history entry

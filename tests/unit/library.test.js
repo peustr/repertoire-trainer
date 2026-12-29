@@ -710,7 +710,9 @@ describe('adding an opening', () => {
     // As UTF-8, with é in two bytes.
     const bytes = String.fromCharCode(...new TextEncoder().encode(RETI));
 
-    expect(fileFromActivity({ name: 'Reti.pgn', base64: btoa(bytes) })).toBe(true); // it has it
+    expect(fileFromActivity({ name: 'Reti.pgn', base64: btoa(bytes) })).toBe(true);
+    // Android can discard its copy as soon as the call returns, even if the page restarts now.
+    expect(history.state.addDraft).toMatchObject({ name: 'Reti', pgn: RETI });
     await expect.element(nameField()).toHaveValue('Reti');
     await expect.element(pgnField()).toHaveValue(RETI);
   });
@@ -1092,7 +1094,8 @@ describe('adding an opening', () => {
   test('says so when a file chosen during an Android restart could not be read', async () => {
     showLibrary();
 
-    fileFromActivity({ name: 'Italian.pgn', error: 'unreadable' });
+    expect(fileFromActivity({ name: 'Italian.pgn', error: 'unreadable' })).toBe(true);
+    expect(document.querySelector('dialog .error').textContent).toBe('Could not read this file.');
 
     await expect.element(page.getByText('Could not read this file.')).toBeVisible();
     await expect.element(pgnField()).toHaveValue('');

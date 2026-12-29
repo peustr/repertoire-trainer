@@ -12,6 +12,7 @@ app bundled in the APK. The same web app runs in a desktop browser for developme
 ```
 android/                         the Android shell
   app/src/main/java/.../MainActivity.kt
+  app/src/main/java/.../PickedFile.kt     pending PGN across activity restarts
   app/src/main/AndroidManifest.xml, res/   manifest, icon, colours, theme
   app/src/androidTest/.../MainActivityTest.kt   the activity's tests, on an emulator
   app/build.gradle.kts            app build: SDK levels, signing, Lint
@@ -59,16 +60,20 @@ Workers and WebAssembly don't load from `file://`. It also:
   again on the library. The history holds where each opening shown was left, in each page's entry
   (`session.js`), and what the Add dialog holds, up to 10,000 characters (`library.js`): it comes to
   100 KB only with hundreds of openings shown;
-- tells the page of a file picked across a restart, or after the page's process ended, reads it off
-  the main thread and hands it to the page unless the page has dropped it. If the picker is open
-  again when the page reloads, the activity waits for the user's choice. It reads the new file or,
-  on cancellation, resumes the previous one. For files larger than the page takes (5 MB,
-  `library.js`), it reads one byte past the limit and tells the page only that the file is too large;
+- hands the new page a file picked across a restart or after the page's process ended. If the picker
+  is open again when the page reloads, the activity waits for the user's choice. Closing the picker
+  without a choice keeps the previous file.
 - pauses the WebView while the app is out of sight, and destroys it when the activity ends;
 - turns off the WebView's access to `content://` addresses, which the page doesn't need;
 - starts a new page if Android ends the page's process (to free memory) or it crashes: at once and
   on the library if the app was on screen; once the app is back, and where the page was, if it
   was out of sight.
+
+`PickedFile.kt` reads the file off the main thread. Its ViewModel keeps a single read and its
+result across activity restarts. Only the URI goes into Android's saved state so a new app process
+can read it again. Dropping or replacing the file cancels the read. For files larger than the page
+takes (5 MB, `library.js`), the reader stops one byte past the limit and sends only the name and
+the error.
 
 The app installs on Android 8 and later (`minSdk` 26), but the page needs a WebView of version 114
 or later; on phones with Google Play, the WebView updates through it, apart from Android. By MDN's
@@ -84,10 +89,10 @@ that the activity adds:
   restarted the app or ended the page's process. It opens the library, if another page shows, and
   the Add dialog: the one open, such as one restored with the page, or a new one in place of any
   other dialog. The dialog says it is reading the file, and can't add until it has it.
-- `appOpenFile(file)`: the activity then calls it with the file, and keeps the file until it
-  returns `true`, or until the page drops it. `file` is `{ name, base64 }`, its bytes in base64, or
-  `{ name, error }`, where `error` is `'tooLarge'` or `'unreadable'`. The dialog takes the file as
-  one chosen there, or says why it can't.
+- `appOpenFile(file)`: the activity calls it with `{ name, base64 }`, the file's bytes in base64,
+  or `{ name, error }`, where `error` is `'tooLarge'` or `'unreadable'`. The page decodes the bytes,
+  fills the dialog and updates its draft, or shows the error, before returning `true`. Until then,
+  Android keeps the file for the next page unless the user drops it.
 - `appGestureZones(left, right)`: the activity calls it when how far the back gesture reaches in
   from each side changes, in CSS pixels.
 - `android.gestureZones()`: the page asks the activity that as it starts (`app.js`), as the

@@ -23,7 +23,7 @@ const READ_DELAY_MS = 300;
 // The largest file the Add dialog takes. Storage holds about 5 million characters in all (README),
 // and a PGN takes about a byte per character, so a larger one couldn't be added. It is refused
 // before it is read, as reading a video picked by mistake could use up the app's memory.
-// (MainActivity.kt has the same limit.)
+// (PickedFile.kt has the same limit.)
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 // How long the Add dialog's contents must stay unchanged before it keeps them (showAddDialog).
@@ -42,7 +42,8 @@ const MAX_KEPT_TEXT = 10_000;
 // one open, as one restored with the page, or a new one in place of any other dialog. Then
 // appOpenFile() gives the file as { name, base64 }: its bytes in base64. Or, as { name, error },
 // why the activity didn't hand it over: 'tooLarge', for a file larger than the dialog takes, or
-// 'unreadable'. Returning true tells the activity that the page has had it. If the dialog drops
+// 'unreadable'. The activity forgets the file on a true reply, so decode its bytes and update
+// the dialog and its saved draft in the same call, before replying. If the dialog drops
 // the file first, as it does when something comes after it (pgnReader), it tells the activity to
 // drop it too (android.dropPickedFile()), so that the next restart doesn't bring it back.
 let openAddDialog = null; // set while the library shows; returns the Add dialog, opening it
@@ -51,15 +52,14 @@ let fileComing = null; // gives the dialog the file the activity is reading, onc
 window.appFileComing = () => {
   if (!openAddDialog) openPage(); // the library's address
   if (!addDialog?.isOpen()) document.querySelector('dialog[open]')?.close();
-  const read = new Promise(resolve => (fileComing = resolve));
-  openAddDialog().load(read, () => {
+  fileComing = openAddDialog().startFile(() => {
     fileComing = null; // the activity won't give it: a dialog waiting for it would stay in memory
     window.android?.dropPickedFile();
   });
 };
 window.appOpenFile = ({ name, base64, error }) => {
   if (error) fileComing?.({ error: error === 'tooLarge' ? TOO_LARGE : UNREADABLE });
-  else fileComing?.(readPgnFile(new File([bytesOf(base64)], name)));
+  else fileComing?.(decodePgn(name, bytesOf(base64)));
   fileComing = null;
   return true;
 };
@@ -194,8 +194,7 @@ function nameField(value) {
 
 // Reads a file as UTF-16 when it starts with a byte order mark (as Windows tools may save it), else
 // as UTF-8, or as Windows-1252 (older Windows PGN files) when it isn't valid UTF-8.
-async function readText(file) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
+function decodeText(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
   try {
@@ -209,19 +208,21 @@ const UNREADABLE = 'Could not read this file.';
 const TOO_LARGE = 'This file is too large to be a PGN of openings.';
 const UNREADABLE_PGN = 'Could not read this PGN.';
 
-// A chosen file's name and text, or the message that says why it can't be added.
-async function readPgnFile(file) {
-  const { name } = file;
-  if (file.size > MAX_FILE_BYTES) return { error: TOO_LARGE };
-  let text;
-  try {
-    text = await readText(file);
-  } catch {
-    return { error: UNREADABLE }; // such as a cloud file, while offline
-  }
+// Both the file input and Android's handoff give the dialog { name, text } or { error }.
+function decodePgn(name, bytes) {
+  const text = decodeText(bytes);
   // A file that isn't text, such as a photo picked by mistake, has NUL characters; a PGN has none.
   if (text.includes('\0')) return { error: 'This file is not a PGN.' };
   return { name, text };
+}
+
+async function readPgnFile(file) {
+  if (file.size > MAX_FILE_BYTES) return { error: TOO_LARGE };
+  try {
+    return decodePgn(file.name, new Uint8Array(await file.arrayBuffer()));
+  } catch {
+    return { error: UNREADABLE }; // such as a cloud file, while offline
+  }
 }
 
 // fn, called once the calls to the returned function pause for `ms`; its cancel() drops a call that
@@ -237,32 +238,29 @@ function afterPause(fn, ms) {
 }
 
 // Reads the Add dialog's PGN: from the files chosen, and from its text into a move tree.
-// - readFile(fileRead, onDrop) takes a promise of a file's { name, text } or { error }, and gives
-//   that once the file is read, or null if something came after it: a file from the cloud can take
-//   a while to read, and meanwhile the user may choose another, write the PGN themselves or close
-//   the dialog, and only the last of these counts. dropFile() drops a file still being read,
-//   calling its onDrop(), if it has one.
+// - startFile(onDrop) gives the caller a function to deliver that file. It calls showFile only
+//   if the file is still wanted. A newer choice, a paste or closing the dialog drops the pending
+//   file, telling Android to let go of it too if it was reading it.
 // - readTree(text) reads a text's move tree once, so that the note on what it leaves out and the
 //   saving share the reading. The tree is null if the reader fails, which no PGN is known to make
 //   it do.
-function pgnReader() {
-  let lastFile = 0;
-  let lastOnDrop = null; // the onDrop() of the file being read
+function pgnReader(showFile) {
+  let pending = null;
   const dropFile = () => {
-    lastFile++;
-    lastOnDrop?.();
-    lastOnDrop = null;
+    pending?.onDrop?.();
+    pending = null;
   };
   let parsed = { text: null, tree: null };
   return {
-    async readFile(fileRead, onDrop = null) {
+    startFile(onDrop) {
       dropFile();
-      lastOnDrop = onDrop;
-      const thisFile = lastFile;
-      const read = await fileRead;
-      if (thisFile !== lastFile) return null;
-      lastOnDrop = null;
-      return read;
+      const request = { onDrop };
+      pending = request;
+      return read => {
+        if (pending !== request) return;
+        pending = null;
+        showFile(read);
+      };
     },
     dropFile,
     readTree(text) {
@@ -280,12 +278,12 @@ function pgnReader() {
 }
 
 // The Add dialog. Calls done() once the opening is saved. Returns what a file chosen across a
-// restart needs (appFileComing): load(fileRead, onDrop), as for a file chosen in the dialog
+// restart needs (appFileComing): startFile(onDrop), as for a file chosen in the dialog
 // (pgnReader), and isOpen(). While it is open, what it has is kept in the library's history entry,
 // which survives Android restarting the app, and it opens with that again, as `draft`
 // (renderLibrary).
 function showAddDialog(done, draft = null) {
-  const reader = pgnReader();
+  const reader = pgnReader(showFile);
   // Until the last file chosen is read, the dialog says so and can't add.
   const reading = h('p.muted', { hidden: true }, 'Reading the file…');
   const addButton = h('button.primary', {}, 'Add');
@@ -324,10 +322,11 @@ function showAddDialog(done, draft = null) {
   // nameFromFile is the name last taken from a file.
   let nameFromFile = draft?.nameFromFile ?? '';
   const showError = message => (errorBox.textContent = message);
-  const load = async (fileRead, onDrop) => {
+  const startFile = onDrop => {
     showReading(true);
-    const read = await reader.readFile(fileRead, onDrop);
-    if (!read) return; // another file was chosen, PGN written or the dialog closed meanwhile
+    return reader.startFile(onDrop);
+  };
+  function showFile(read) {
     showReading(false);
     if (read.error) {
       showError(read.error);
@@ -340,14 +339,17 @@ function showAddDialog(done, draft = null) {
     }
     pgnChanged();
     keepDraft();
-  };
+  }
   const fileInput = h('input', {
     type: 'file',
     hidden: true,
     onchange: () => {
       const file = fileInput.files[0];
       fileInput.value = ''; // so that choosing the same file again reads it again
-      if (file) load(readPgnFile(file));
+      if (file) {
+        const finish = startFile();
+        readPgnFile(file).then(finish);
+      }
     },
   });
   const colourChoice = colour =>
@@ -392,7 +394,7 @@ function showAddDialog(done, draft = null) {
     ),
   );
   const form = dialog.querySelector('form');
-  const thisDialog = { load, isOpen: () => dialog.open };
+  const thisDialog = { startFile, isOpen: () => dialog.open };
   // Text too long to keep across a restart keeps nothing (MAX_KEPT_TEXT). What the dialog has is
   // kept once changes pause (KEEP_DELAY_MS), and at once for a file: Chromium ignores a page's
   // changes to its history past 200 in 10 seconds, as a key held down would make. Once the library

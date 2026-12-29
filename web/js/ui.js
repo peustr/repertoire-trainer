@@ -191,6 +191,11 @@ export function makeBoard(el, orientation, onMove) {
       },
     },
   });
+  // A late font can wrap the header and move the board without resizing it. Chessground caches
+  // its bounds until a resize or scroll, so clear them before it locates the pressed square.
+  const refreshBounds = () => cg.state.dom.bounds.clear();
+  el.addEventListener('touchstart', refreshBounds, true);
+  el.addEventListener('mousedown', refreshBounds, true);
   // The class of a flash (see flash) stays only while it shows.
   el.addEventListener('animationend', () => el.classList.remove('wrong'));
   // A touch that Android cuts short, as when another app takes the screen, ends a drag as letting

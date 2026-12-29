@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructPollfd
 import android.util.Size
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -32,6 +33,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.webkit.WebViewCompat
 import java.io.File
+import java.io.FileDescriptor
 import java.io.RandomAccessFile
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -530,7 +532,29 @@ class MainActivityTest {
 
     @Test
     fun aFilePickedWhileTheAppRestartsGoesToTheNewPage() {
-        pickAcrossARestart("Italian.pgn") { it.writeText(ITALIAN) }
+        pickAcrossARestart(
+            "Italian.pgn",
+            beforeAnswering = { recordHandOver() },
+            write = { it.writeText(ITALIAN) }
+        )
+
+        waitForItalianFile()
+        assertEquals(JSONObject.quote(ITALIAN), evaluate("window.draftOnReturn"))
+    }
+
+    @Test
+    fun aRestartBeforeThePageAcceptsAFileRetriesWithTheSameBytes() {
+        pickAcrossARestart(
+            "Italian.pgn",
+            beforeAnswering = {
+                evaluate("window.appOpenFile = () => { window.received = true; return false; }")
+            },
+            write = { it.writeText(ITALIAN) }
+        )
+        waitFor("window.received")
+        // The next page must be able to take the file even if it can no longer be opened.
+        assertTrue(File(activity().cacheDir, "Italian.pgn").delete())
+        scenario.recreate()
 
         waitForItalianFile()
     }
@@ -554,40 +578,46 @@ class MainActivityTest {
     // does the activity, which the next restart then doesn't bring back.
     @Test
     fun aPgnPastedWhileAFilePickedAcrossARestartIsReadIsKept() {
-        val pipe = File(activity().cacheDir, SLOW_FILE)
-        try {
-            pickSlowFileAcrossARestart(pipe)
+        withSlowFile { writer ->
             type("dialog textarea", "1. d4 d5 *")
             waitFor(ADD_ENABLED)
-            SystemClock.sleep(1_000) // the dialog keeps what it has once changes pause (library.js)
+            waitFor("history.state?.addDraft?.pgn === '1. d4 d5 *'")
+            waitForReaderToClose(writer)
 
-            scenario.recreate() // the file still being read
+            scenario.recreate()
 
             val kept = "document.querySelector('dialog[open] textarea')?.value === '1. d4 d5 *'"
             waitFor("$kept && $ADD_ENABLED")
             SystemClock.sleep(2_000) // for the activity to tell of the file again, had it kept it
             assertEquals("true", evaluate("$kept && $ADD_ENABLED"))
-        } finally {
-            writeIntoPipe(pipe, wait = false) // ends the first activity's reading
         }
     }
 
     @Test
     fun aFilePickedAcrossARestartIsTakenWhenOnlyTheNameChangedWhileItWasRead() {
-        val pipe = File(activity().cacheDir, SLOW_FILE)
-        try {
-            pickSlowFileAcrossARestart(pipe)
+        withSlowFile { writer ->
             type("dialog input[placeholder=Name]", "Practice")
 
-            writeIntoPipe(pipe, ITALIAN)
+            finishFile(writer, ITALIAN)
 
             waitFor(
                 "document.querySelector('dialog[open] textarea').value === " +
                     "${JSONObject.quote(ITALIAN)} && $ADD_ENABLED && " +
                     "document.querySelector('dialog input[placeholder=Name]').value === 'Practice'"
             )
-        } finally {
-            writeIntoPipe(pipe, wait = false)
+        }
+    }
+
+    @Test
+    fun aSingleReadSurvivesRepeatedRestartsUntilTheDialogCloses() {
+        withSlowFile { writer ->
+            repeat(3) {
+                scenario.recreate()
+                waitFor(READING)
+            }
+            pressBack()
+            waitFor("!document.querySelector('dialog[open]')")
+            waitForReaderToClose(writer)
         }
     }
 
@@ -595,20 +625,13 @@ class MainActivityTest {
     // closing the picker without a file keeps it, as it does without a restart (library.js).
     @Test
     fun aFileBeingReadIsKeptWhenThePickerOpenedAgainAcrossARestartIsClosed() {
-        val pipe = File(activity().cacheDir, SLOW_FILE)
-        try {
-            pickSlowFileAcrossARestart(pipe)
+        withSlowFile { writer ->
             openPicker(answer = null)
-
             scenario.recreate()
-            // End the old activity's read. The same URI now gives the new activity the whole file.
-            writeIntoPipe(pipe)
-            pipe.writeText(ITALIAN)
+            finishFile(writer, ITALIAN) // the file is ready while the second picker is open
             answerPicker(null)
 
             waitForItalianFile()
-        } finally {
-            writeIntoPipe(pipe, wait = false)
         }
     }
 
@@ -616,9 +639,7 @@ class MainActivityTest {
     // file never finishes reading. Otherwise the first file can delay or displace the second.
     @Test
     fun aFilePickedAgainAcrossARestartDoesNotWaitForTheFirstFile() {
-        val pipe = File(activity().cacheDir, SLOW_FILE)
-        try {
-            pickSlowFileAcrossARestart(pipe)
+        withSlowFile { writer ->
             openPicker(answer = null)
             scenario.recreate()
             waitFor("document.readyState === 'complete' && document.querySelector('#app.library')")
@@ -627,8 +648,7 @@ class MainActivityTest {
             answerPicker(Uri.fromFile(italian))
 
             waitForItalianFile()
-        } finally {
-            writeIntoPipe(pipe, wait = false) // only now let the first read finish
+            waitForReaderToClose(writer)
         }
     }
 
@@ -680,51 +700,58 @@ class MainActivityTest {
         waitFor("document.querySelector('dialog[open] .error')?.textContent.includes('too large')")
     }
 
-    // Records on the page how many characters the activity hands it with a file picked across a
-    // restart, as window.handedOver.
+    // Record the size of the handoff and the draft at the instant the page accepts the file.
+    // The activity can discard the file as soon as appOpenFile returns true.
     private fun recordHandOver() = evaluate(
         """
         const open = window.appOpenFile;
         window.appOpenFile = file => {
           window.handedOver = JSON.stringify(file).length;
-          return open(file);
+          const accepted = open(file);
+          window.draftOnReturn = accepted && history.state?.addDraft?.pgn;
+          return accepted;
         };
         """
     )
 
-    // Picks a file across a restart that the activity takes a while to read, as one from the
-    // cloud: a pipe, which the activity reads until the test writes the file into it
-    // (writeIntoPipe), at `pipe`, in the app's cache. Returns once the Add dialog says it is
-    // reading the file.
-    private fun pickSlowFileAcrossARestart(pipe: File) {
-        pickAcrossARestart(pipe.name) {
-            it.delete() // as a run cut short may have left it
-            Os.mkfifo(it.path, OsConstants.S_IRUSR or OsConstants.S_IWUSR)
+    // A slow file, as from the cloud. Hold the write end of a pipe open while the activity
+    // reads it. Once connected, remove the name so that a second open after a restart fails.
+    private fun withSlowFile(test: (FileDescriptor) -> Unit) {
+        val pipe = File(activity().cacheDir, SLOW_FILE)
+        var writer: FileDescriptor? = null
+        try {
+            pickAcrossARestart(pipe.name) {
+                it.delete() // as a run cut short may have left it
+                Os.mkfifo(it.path, OsConstants.S_IRUSR or OsConstants.S_IWUSR)
+            }
+            waitFor("$READING && !($ADD_ENABLED)")
+            waitUntil("the activity to open the file") {
+                writer = runCatching {
+                    Os.open(pipe.path, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK, 0)
+                }.getOrNull()
+                writer != null
+            }
+            assertTrue(pipe.delete())
+            test(writer!!)
+        } finally {
+            writer?.let { if (it.valid()) Os.close(it) }
+            pipe.delete()
         }
-        waitFor("$READING && !($ADD_ENABLED)")
     }
 
-    // Writes text into the pipe that the activity reads, and closes it, which ends the reading.
-    // It waits for the activity to open the pipe, unless `wait` is false: it then does nothing if
-    // the activity hasn't. The pipe is deleted.
-    private fun writeIntoPipe(pipe: File, text: String = "", wait: Boolean = true) {
-        // Opening the pipe to write fails at once while nothing reads it.
-        fun openToWrite() = runCatching {
-            Os.open(pipe.path, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK, 0)
-        }.getOrNull()
-        var end = openToWrite()
-        if (wait) {
-            waitUntil("the activity to read the file") {
-                end = end ?: openToWrite()
-                end != null
-            }
+    private fun finishFile(writer: FileDescriptor, text: String) {
+        val bytes = text.toByteArray()
+        Os.write(writer, bytes, 0, bytes.size)
+        Os.close(writer)
+    }
+
+    // The write end reports POLLERR as soon as the last reader has closed its end.
+    private fun waitForReaderToClose(writer: FileDescriptor) {
+        val poll = StructPollfd().apply { fd = writer }
+        waitUntil("the activity to release the file") {
+            Os.poll(arrayOf(poll), 0)
+            poll.revents.toInt() and OsConstants.POLLERR != 0
         }
-        end?.let {
-            val bytes = text.toByteArray()
-            Os.write(it, bytes, 0, bytes.size)
-            Os.close(it)
-        }
-        pipe.delete()
     }
 
     // Opens the Add dialog's file picker, restarts the activity with the picker open, and picks a
@@ -1020,7 +1047,7 @@ class MainActivityTest {
         private const val ON_E4 = "document.querySelector('.moves .active')?.textContent === '1.e4'"
         private const val ITALIAN = "1. e4 e5 2. Nf3 Nc6 3. Bc4 *"
         private const val MAX_BYTES = 5 * 1024 * 1024 // the largest file the page takes
-        private const val SLOW_FILE = "Slow.pgn" // a pipe (pickSlowFileAcrossARestart)
+        private const val SLOW_FILE = "Slow.pgn" // a pipe (withSlowFile)
         private const val READING =
             "[...document.querySelectorAll('dialog[open] p')]" +
                 ".some(p => !p.hidden && p.textContent === 'Reading the file…')"

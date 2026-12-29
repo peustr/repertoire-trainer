@@ -88,6 +88,26 @@ test('browses an opening', async ({ page }) => {
   await expectBoard(page, AFTER_E4_C5);
 });
 
+// A font arriving late can wrap the header onto a second row without resizing the board.
+// Reproduce the shift directly so this also works with different fallback fonts on CI.
+test('taps and drags follow a board that moved without resizing', async ({ page }) => {
+  await openItalian(page);
+  const board = page.locator('cg-board');
+  await expect(board).toBeVisible();
+  const before = await board.boundingBox();
+  const header = page.locator('header');
+  await header.evaluate(el => (el.style.minHeight = '101px'));
+  const after = await board.boundingBox();
+  expect(after.y).toBeGreaterThan(before.y + before.height / 16);
+  expect(after.width).toBe(before.width);
+
+  await playMove(page, 'e2', 'e4');
+  await expectBoard(page, AFTER_E4);
+  await header.evaluate(el => el.style.removeProperty('min-height'));
+  await dragMove(page, 'e7', 'e5');
+  await expectBoard(page, AFTER_E4_E5);
+});
+
 test('explores moves that are not in the PGN', async ({ page }) => {
   await openItalian(page);
   await move(page, 'e5').click();
