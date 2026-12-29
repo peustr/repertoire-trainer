@@ -697,12 +697,20 @@ describe('adding an opening', () => {
     expect(store.openings()).toEqual([]);
   });
 
+  // A file chosen in the picker while Android restarted the app, or ended the page's process,
+  // which MainActivity.kt hands to the page loaded anew: it says first that it is reading it, then
+  // gives it, as { name, base64 } or { name, error }.
+  const fileFromActivity = file => {
+    window.appFileComing();
+    return window.appOpenFile(file);
+  };
+
   test('opens a file chosen during an Android restart, while the library is shown', async () => {
     showLibrary();
     // As UTF-8, with é in two bytes.
     const bytes = String.fromCharCode(...new TextEncoder().encode(RETI));
 
-    expect(window.appOpenFile({ name: 'Reti.pgn', base64: btoa(bytes) })).toBe(true); // it has it
+    expect(fileFromActivity({ name: 'Reti.pgn', base64: btoa(bytes) })).toBe(true); // it has it
     await expect.element(nameField()).toHaveValue('Reti');
     await expect.element(pgnField()).toHaveValue(RETI);
   });
@@ -710,9 +718,9 @@ describe('adding an opening', () => {
   test('opens a file chosen during an Android restart in place of another dialog', async () => {
     addOpenings(1);
     showLibrary();
-    await button('Rename').click(); // opened while the file was being read
+    await button('Rename').click(); // opened just before the activity tells of the file
 
-    window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
+    fileFromActivity({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
 
     expect(document.querySelectorAll('dialog[open]')).toHaveLength(1);
     await expect.element(nameField()).toHaveValue('Italian');
@@ -898,7 +906,7 @@ describe('adding an opening', () => {
     await page.getByRole('radio', { name: 'Black' }).click();
     await restart(library);
 
-    window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
+    fileFromActivity({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
 
     expect(document.querySelectorAll('dialog[open]')).toHaveLength(1);
     await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
@@ -906,9 +914,144 @@ describe('adding an opening', () => {
     expect(colourChosen()).toBe('black');
   });
 
+  // The activity can take a while to read the file, as from the cloud: the tests below hand it
+  // over in two steps, with what the user does in between.
+  const italianFile = () => window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
+  const reading = () => page.getByText('Reading the file…');
+  // The object MainActivity.kt adds to the page, here recording when the page drops the file.
+  function activityDrops() {
+    const dropPickedFile = vi.fn();
+    window.android = { dropPickedFile };
+    onTestFinished(() => delete window.android);
+    return dropPickedFile;
+  }
+  // The library with an Add dialog that Android's restart brought back, holding `pgn`.
+  async function restoredDialog(pgn = '1. c4 *') {
+    const library = showLibrary();
+    await button('Add opening').click();
+    await pgnField().fill(pgn);
+    return restart(library);
+  }
+
+  test('says it reads a file chosen across a restart, and adds only once it has it', async () => {
+    await restoredDialog();
+
+    window.appFileComing();
+
+    await expect.element(reading()).toBeVisible();
+    await expect.element(button('Add')).toBeDisabled();
+    italianFile();
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    await expect.element(reading()).not.toBeVisible();
+    await expect.element(button('Add')).toBeEnabled();
+  });
+
+  test('keeps the PGN pasted while a file chosen across a restart is read', async () => {
+    const dropped = activityDrops();
+    const library = await restoredDialog();
+    window.appFileComing();
+
+    await pgnField().fill('1. d4 d5 *');
+    expect(dropped).toHaveBeenCalledOnce(); // so that the next restart doesn't bring the file back
+    await expect.element(reading()).not.toBeVisible();
+    await expect.element(button('Add')).toBeEnabled();
+    italianFile(); // read before the activity heard that it was dropped
+
+    await restart(library);
+    await expect.element(pgnField()).toHaveValue('1. d4 d5 *');
+  });
+
+  test('takes a file chosen across a restart if only the name or colour changed', async () => {
+    const dropped = activityDrops();
+    await restoredDialog();
+    window.appFileComing();
+
+    await nameField().fill('Practice');
+    await page.getByRole('radio', { name: 'Black' }).click();
+    italianFile();
+
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    await expect.element(nameField()).toHaveValue('Practice');
+    expect(colourChosen()).toBe('black');
+    await button('Cancel').click(); // once the dialog has the file, there's none to drop
+    expect(dropped).not.toHaveBeenCalled();
+  });
+
+  test('drops a file chosen across a restart for a file chosen while it is read', async () => {
+    const dropped = activityDrops();
+    await restoredDialog();
+    window.appFileComing();
+
+    chooseAsGiven(pgnFile('Sicilian.pgn', '1. e4 c5 *'));
+    await expect.element(nameField()).toHaveValue('Sicilian');
+    expect(dropped).toHaveBeenCalledOnce();
+    italianFile();
+
+    await expect.element(pgnField()).toHaveValue('1. e4 c5 *');
+    await expect.element(nameField()).toHaveValue('Sicilian');
+  });
+
+  test('drops a file chosen across a restart when Cancel is pressed while it is read', async () => {
+    const dropped = activityDrops();
+    await restoredDialog();
+    window.appFileComing();
+
+    await button('Cancel').click();
+    expect(dropped).toHaveBeenCalledOnce();
+    italianFile();
+
+    await expect.element(dialog()).not.toBeInTheDocument();
+  });
+
+  // The activity, told that the file was dropped, never gives it: the dialog that waited for it
+  // isn't kept in memory for it (gc: see vitest.config.js). The garbage is collected in a task of
+  // its own: collected in the midst of the test's code, the dialog was now and then kept.
+  test('lets go of a dialog closed while a file chosen across a restart was read', async () => {
+    await restoredDialog();
+    window.appFileComing();
+    const closed = new WeakRef(document.querySelector('dialog'));
+
+    await button('Cancel').click();
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await gc({ type: 'major', execution: 'async' });
+
+    expect(closed.deref()).toBe(undefined);
+  });
+
+  // The dialog's close event comes a moment after it closes, here after the activity's call.
+  test('opens a new Add dialog for a file chosen across a restart right after Cancel', async () => {
+    const library = showLibrary();
+    await button('Add opening').click();
+    await nameField().fill('Practice');
+    await changesKept();
+
+    button('Cancel').element().click();
+    window.appFileComing();
+    italianFile();
+
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    await expect.element(nameField()).toHaveValue('Italian');
+    await restart(library);
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    await expect.element(nameField()).toHaveValue('Italian');
+  });
+
+  test('keeps no Add dialog closed just before a file chosen across a restart comes', async () => {
+    const library = showLibrary();
+    await button('Add opening').click();
+    await nameField().fill('Practice');
+    await changesKept();
+    button('Cancel').element().click();
+    window.appFileComing();
+
+    await restart(library); // while the file is read
+
+    expect(document.querySelector('dialog')).toBe(null);
+  });
+
   test('keeps a file chosen in the Add dialog across a restart, named after it', async () => {
     const library = showLibrary();
-    window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
+    fileFromActivity({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
     await expect.element(nameField()).toHaveValue('Italian');
 
     await restart(library);
@@ -916,7 +1059,7 @@ describe('adding an opening', () => {
     await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
     await expect.element(nameField()).toHaveValue('Italian');
     // Another file names it after itself, the name not being one the user typed.
-    window.appOpenFile({ name: 'Reti.pgn', base64: btoa('1. Nf3 d5 *') });
+    fileFromActivity({ name: 'Reti.pgn', base64: btoa('1. Nf3 d5 *') });
     await expect.element(nameField()).toHaveValue('Reti');
   });
 
@@ -924,7 +1067,7 @@ describe('adding an opening', () => {
     showLibrary();
 
     // MainActivity.kt says so, rather than hand over the file.
-    window.appOpenFile({ name: 'VID_0001.mp4', error: 'tooLarge' });
+    fileFromActivity({ name: 'VID_0001.mp4', error: 'tooLarge' });
 
     await expect
       .element(page.getByText('This file is too large to be a PGN of openings.'))
@@ -938,7 +1081,7 @@ describe('adding an opening', () => {
     gc();
 
     const before = heapUsed();
-    window.appOpenFile({ name: 'Italian.pgn', base64 });
+    fileFromActivity({ name: 'Italian.pgn', base64 });
     const grown = heapUsed() - before; // what it made, before the garbage is collected
 
     // The file's text, 5 MB, as base64 decodes it; its bytes are kept outside the heap.
@@ -949,7 +1092,7 @@ describe('adding an opening', () => {
   test('says so when a file chosen during an Android restart could not be read', async () => {
     showLibrary();
 
-    window.appOpenFile({ name: 'Italian.pgn', error: 'unreadable' });
+    fileFromActivity({ name: 'Italian.pgn', error: 'unreadable' });
 
     await expect.element(page.getByText('Could not read this file.')).toBeVisible();
     await expect.element(pgnField()).toHaveValue('');

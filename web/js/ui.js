@@ -197,7 +197,7 @@ export function makeBoard(el, orientation, onMove) {
   // go off the board does. Chessground listens only for the touch's end, and would go on drawing
   // the piece under a finger that has gone.
   el.addEventListener('touchcancel', () => cg.cancelMove());
-  let shownFen = null;
+  let shownNode = null;
   let destroyed = false;
   return {
     // Puts a tree node's position on the board. If `movable`, the side to move can play; `arrow`
@@ -205,12 +205,13 @@ export function makeBoard(el, orientation, onMove) {
     // chessground would keep selected, with its moves, in the new position.
     show(node, { movable = false, arrow = null } = {}) {
       const pos = position(node.fen);
-      if (node.fen !== shownFen) cg.selectSquare(null);
-      shownFen = node.fen;
+      if (node.fen !== shownNode?.fen) cg.selectSquare(null);
+      shownNode = node;
       // Chessground tells of a move a millisecond after it, when the page may have shown another
-      // position or been left: the move is passed on only if neither happened.
+      // node or been left: the move is passed on only if neither happened. Another node can hold
+      // the same position, reached by moves in another order, and go on differently.
       const after = (from, to) => {
-        if (!destroyed && shownFen === node.fen) onMove(from, to);
+        if (!destroyed && shownNode === node) onMove(from, to);
       };
       cg.set({
         fen: node.fen,

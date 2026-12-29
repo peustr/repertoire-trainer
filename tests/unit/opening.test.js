@@ -529,6 +529,21 @@ describe('a move chessground reports late', () => {
     expect(scratchMoves()).toEqual([]);
   });
 
+  // Two of the tree's positions can be the same, reached by moves in another order: here, after
+  // 2...d5 in each game, which go on differently.
+  test('is dropped if the same position, reached another way, was shown meanwhile', async () => {
+    const { boardEl } = showOpening('1. Nf3 Nf6 2. d4 d5 3. c4 *\n\n1. d4 Nf6 2. Nf3 d5 3. e3 *');
+    const [firstD5, secondD5] = [...document.querySelectorAll('button.move')].filter(
+      el => el.textContent === 'd5',
+    );
+    await userEvent.click(firstD5);
+
+    await playMoveThen(boardEl, 'c2', 'c4', () => secondD5.click());
+
+    expect(document.querySelector('.active')).toBe(secondD5);
+    expect(scratchMoves()).toEqual([]);
+  });
+
   test('is dropped if the page was left in the meantime', async () => {
     const { boardEl, leave } = showOpening('1. e4 e5 *');
     await stockfishSwitch().click();

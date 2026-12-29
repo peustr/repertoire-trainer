@@ -31,14 +31,19 @@ import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 
 // Hosts the web app, bundled as assets and served from START_URL (ES modules, Web Workers and
-// WebAssembly don't load from file://). The page has three hooks for this activity:
-// window.appBack() for the back button, window.appOpenFile() for a file picked across a restart,
-// and window.appGestureZones() for the back gesture's zones, which it also asks for (PageBridge).
+// WebAssembly don't load from file://). The page has four hooks for this activity:
+// window.appBack() for the back button, window.appFileComing() and window.appOpenFile() for a file
+// picked across a restart, and window.appGestureZones() for the back gesture's zones. It asks the
+// activity for those zones, and tells it when it drops that file (PageBridge).
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
 
     // The callback of the page's file input while the picker is open.
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+
+    // The picker can outlive the page that opened it. If the new page loads behind the picker,
+    // wait for the choice before reading a previous file again. Only cancellation keeps that file.
+    private var pickerOpen = false
 
     // A file picked while Android restarted the app or the page, waiting for the new page to take
     // it (sendFileToReloadedPage).
@@ -67,15 +72,17 @@ class MainActivity : ComponentActivity() {
 
     // The PGN picker accepts any file type, because Android often doesn't recognise .pgn. If
     // Android restarted the app, or ended the page's process, while the picker was open, the page
-    // that asked is gone: the file goes to the reloaded page instead.
+    // that asked is gone: the file goes to the reloaded page instead. Closing the picker without a
+    // file keeps one still waiting for the page, as the page keeps a file it is still reading.
     private val pickFile =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            pickerOpen = false
             val callback = fileChooserCallback
             fileChooserCallback = null
             if (callback != null) {
                 callback.onReceiveValue(uri?.let { arrayOf(it) })
             } else {
-                fileForReloadedPage = uri
+                if (uri != null) fileForReloadedPage = uri
                 sendFileToReloadedPage()
             }
         }
@@ -137,6 +144,7 @@ class MainActivity : ComponentActivity() {
         // After Android restarted the app (to free memory, or for a new font size), the page comes
         // back where it was: each page keeps its progress in its history entry.
         pageState = savedInstanceState?.getBundle(PAGE_STATE)
+        pickerOpen = savedInstanceState?.getBoolean(PICKER_OPEN) == true
         fileForReloadedPage = savedInstanceState?.let {
             BundleCompat.getParcelable(it, PICKED_FILE, Uri::class.java)
         }
@@ -179,6 +187,7 @@ class MainActivity : ComponentActivity() {
             pageState = state.takeIf { it.parcelSize() <= MAX_PAGE_STATE_BYTES }
         }
         outState.putBundle(PAGE_STATE, pageState)
+        outState.putBoolean(PICKER_OPEN, pickerOpen)
         outState.putParcelable(PICKED_FILE, fileForReloadedPage)
         outState.putFloatArray(GESTURE_ZONES, floatArrayOf(gestureLeft, gestureRight))
     }
@@ -190,17 +199,20 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    // Hands a file picked across a restart to the page, once the page has loaded (appOpenFile in
-    // library.js): its name, and its bytes or why they aren't there. It is read off the main
-    // thread. Of a file larger than the page takes (a video picked by mistake, which could use up
-    // the app's memory), only one byte more than that is read, enough to tell: the page then says
-    // it's too large, as it does for a file chosen without a restart. The file waits until the
+    // Hands a file picked across a restart to the page, once the page has loaded (appFileComing
+    // and appOpenFile in library.js): first that it is coming, so that the Add dialog says it is
+    // reading the file, then its name, and its bytes or why they aren't there. It is read off the
+    // main thread. Of a file larger than the page takes (a video picked by mistake, which could use
+    // up the app's memory), only one byte more than that is read, enough to tell: the page then
+    // says it's too large, as it does for a file chosen without a restart. The file waits until the
     // page answers that it has it: if the page goes first (its process ended, or Android restarted
-    // the app), the activity starts again and the new page gets it. Opening the picker again drops
-    // it: the user chooses anew (see onShowFileChooser).
+    // the app), the activity starts again and the new page gets it. The page drops it if another
+    // file or PGN comes after it in the dialog, or the dialog closes (PageBridge.dropPickedFile).
     private fun sendFileToReloadedPage() {
-        val uri = fileForReloadedPage?.takeIf { pageLoaded && !sendingFile } ?: return
+        if (!pageLoaded || pickerOpen || sendingFile) return
+        val uri = fileForReloadedPage ?: return
         sendingFile = true
+        web.evaluateJavascript("window.appFileComing()", null)
         Thread {
             val bytes = runCatching { readAtMost(uri, MAX_FILE_BYTES + 1) }.getOrNull()
             val file = JSONObject().put("name", displayName(uri) ?: "PGN")
@@ -213,12 +225,12 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 if (isDestroyed || !pageLoaded) return@runOnUiThread
                 if (fileForReloadedPage != uri) {
-                    sendingFile = false
+                    sendingFile = false // the page dropped the file
                     return@runOnUiThread
                 }
                 web.evaluateJavascript(call) { hasIt ->
                     sendingFile = false
-                    if (hasIt == "true") fileForReloadedPage = null
+                    if (hasIt == "true" && fileForReloadedPage == uri) fileForReloadedPage = null
                 }
             }
         }.start()
@@ -249,13 +261,18 @@ class MainActivity : ComponentActivity() {
     private fun showGestureZones() =
         web.evaluateJavascript("window.appGestureZones?.($gestureLeft, $gestureRight)", null)
 
-    // What the page asks the activity (app.js), on a thread of WebView's own.
+    // What the page asks and tells the activity (app.js, library.js), on a thread of WebView's own.
     private inner class PageBridge {
         // How far the back gesture reaches in from each side, as JSON: the page asks as it starts,
         // as one can start before the activity can tell it (after a restart, or on Back to a page
         // Android restored, which loads anew).
         @JavascriptInterface
         fun gestureZones() = "[$gestureLeft, $gestureRight]"
+
+        // The page dropped the file picked across a restart (library.js), which a restart then
+        // doesn't bring back: one being read is no longer handed over (sendFileToReloadedPage).
+        @JavascriptInterface
+        fun dropPickedFile() = runOnUiThread { fileForReloadedPage = null }
     }
 
     private inner class PageClient : WebViewClient() {
@@ -310,7 +327,7 @@ class MainActivity : ComponentActivity() {
         ): Boolean {
             fileChooserCallback?.onReceiveValue(null)
             fileChooserCallback = callback
-            fileForReloadedPage = null // the user chooses again, rather than wait for that one
+            pickerOpen = true
             pickFile.launch("*/*")
             return true
         }
@@ -318,6 +335,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val PAGE_STATE = "page"
+        private const val PICKER_OPEN = "pickerOpen"
         private const val PICKED_FILE = "file"
         private const val GESTURE_ZONES = "gestures"
         private const val MAX_FILE_BYTES = 5 * 1024 * 1024 // the most the page takes (library.js)

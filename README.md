@@ -59,9 +59,11 @@ Workers and WebAssembly don't load from `file://`. It also:
   again on the library. The history holds where each opening shown was left, in each page's entry
   (`session.js`), and what the Add dialog holds, up to 10,000 characters (`library.js`): it comes to
   100 KB only with hundreds of openings shown;
-- reads a file picked across a restart, or after the page's process ended, off the main thread,
-  and hands it to the page; of a file larger than the page takes (5 MB, `library.js`), it reads
-  one byte more than that and tells the page only that the file is too large;
+- tells the page of a file picked across a restart, or after the page's process ended, reads it off
+  the main thread and hands it to the page unless the page has dropped it. If the picker is open
+  again when the page reloads, the activity waits for the user's choice. It reads the new file or,
+  on cancellation, resumes the previous one. For files larger than the page takes (5 MB,
+  `library.js`), it reads one byte past the limit and tells the page only that the file is too large;
 - pauses the WebView while the app is out of sight, and destroys it when the activity ends;
 - turns off the WebView's access to `content://` addresses, which the page doesn't need;
 - starts a new page if Android ends the page's process (to free memory) or it crashes: at once and
@@ -73,22 +75,27 @@ or later; on phones with Google Play, the WebView updates through it, apart from
 compatibility data, the newest features the page uses came in these versions: the `scrollend`
 event in 114, `color-mix()` in 111, the `lh` unit in 109 and `dvh` in 108.
 
-The page and the activity talk through three functions on `window`, set by the web app, and an
-object that the activity adds:
+The page and the activity talk through four functions on `window`, set by the web app, and an object
+that the activity adds:
 
 - `appBack()`: the activity calls it on back. It returns `false` on the library, so the app
   closes.
-- `appOpenFile(file)`: the activity calls it with a file picked while Android restarted the app
-  or ended the page's process, and keeps the file until it returns `true`, or until the page opens
-  the picker again. `file` is `{ name, base64 }`, its bytes in base64, or `{ name, error }`, where
-  `error` is `'tooLarge'` or `'unreadable'`. It opens the library, if another page shows, and puts
-  the file into the Add dialog: the one open, such as one restored with the page, or a new one in
-  place of any other dialog. For an error, the dialog says so.
+- `appFileComing()`: the activity calls it as it starts reading a file picked while Android
+  restarted the app or ended the page's process. It opens the library, if another page shows, and
+  the Add dialog: the one open, such as one restored with the page, or a new one in place of any
+  other dialog. The dialog says it is reading the file, and can't add until it has it.
+- `appOpenFile(file)`: the activity then calls it with the file, and keeps the file until it
+  returns `true`, or until the page drops it. `file` is `{ name, base64 }`, its bytes in base64, or
+  `{ name, error }`, where `error` is `'tooLarge'` or `'unreadable'`. The dialog takes the file as
+  one chosen there, or says why it can't.
 - `appGestureZones(left, right)`: the activity calls it when how far the back gesture reaches in
   from each side changes, in CSS pixels.
 - `android.gestureZones()`: the page asks the activity that as it starts (`app.js`), as the
   activity can't tell a page that hasn't started, such as one restored after a restart. It
   returns `[left, right]` as JSON.
+- `android.dropPickedFile()`: the page tells the activity that it dropped that file, as the Add
+  dialog does when the user chooses another file or writes PGN while it is read, or closes the
+  dialog. The activity then doesn't hand it over, or bring it back with the next restart.
 
 ### The web app
 
@@ -225,12 +232,12 @@ in headless Chromium, the browser engine of Android's WebView.
   deleting, browsing an opening, exploring moves that aren't in its PGN, analysing with Stockfish,
   changing Stockfish's settings and training. A test also fails when the page logs an error. A new
   workflow gets a new integration test.
-- **Activity tests** (`android/app/src/androidTest/`, with AndroidX Test) run on an Android
-  emulator and check what `MainActivity.kt` itself does: the back button, the page's process
-  ending with the app, a restart, changes of screen size and theme, pausing the page out of sight
-  (Stockfish's CPU use included), a page state too large to save, Back after a restart, the system
-  bars, the display cutout, the keyboard and the back gesture, a file picked, also across a restart
-  or the page's process ending, and a new page when the page's process ends, on screen or out of
+- **Activity tests** (`android/app/src/androidTest/`, with AndroidX Test) run on an Android emulator
+  and check what `MainActivity.kt` itself does: the back button, the page's process ending with the
+  app, a restart, changes of screen size and theme, pausing the page out of sight (Stockfish's CPU
+  use included), a page state too large to save, Back after a restart, the system bars, the display
+  cutout, the keyboard and the back gesture, a file picked, also across a restart or the page's
+  process ending, or read slowly, and a new page when the page's process ends, on screen or out of
   sight. One checks the opening page and the library at Android's largest font size, which scales
   the text in a way that a desktop browser doesn't (`style.css`), on a phone's screen size, which it
   sets.

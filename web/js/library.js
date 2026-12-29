@@ -35,21 +35,32 @@ const KEEP_DELAY_MS = 100;
 // rest of the state, which grows with the openings shown (session.js, remembered).
 const MAX_KEPT_TEXT = 10_000;
 
-// A file chosen just before Android restarted the app, or ended the page's process, arrives from
-// MainActivity.kt once the page has loaded, as { name, base64 }: its bytes in base64. Or, as
-// { name, error }, why the activity didn't hand it over: 'tooLarge', for a file larger than the
-// dialog takes, or 'unreadable'. It opens the library, if another page shows (the user may have
-// opened an opening while the file was read), and the Add dialog with the file: the one open, as
-// one restored with the page, which takes it as a file chosen there does, or a new one in place
-// of any other dialog. Returning true tells the activity that the page has the file.
+// A file chosen just before Android restarted the app, or ended the page's process, comes from
+// MainActivity.kt once the page has loaded, in two steps, as the activity can take a while to read
+// it. appFileComing() says that the activity is reading it. It opens the library, if another page
+// shows, and the Add dialog, which says it is reading the file, as for a file chosen there: the
+// one open, as one restored with the page, or a new one in place of any other dialog. Then
+// appOpenFile() gives the file as { name, base64 }: its bytes in base64. Or, as { name, error },
+// why the activity didn't hand it over: 'tooLarge', for a file larger than the dialog takes, or
+// 'unreadable'. Returning true tells the activity that the page has had it. If the dialog drops
+// the file first, as it does when something comes after it (pgnReader), it tells the activity to
+// drop it too (android.dropPickedFile()), so that the next restart doesn't bring it back.
 let openAddDialog = null; // set while the library shows; returns the Add dialog, opening it
-let addDialog = null; // the Add dialog while it is open
-window.appOpenFile = ({ name, base64, error }) => {
+let addDialog = null; // the Add dialog while it is open, and until its close event comes
+let fileComing = null; // gives the dialog the file the activity is reading, once it has it
+window.appFileComing = () => {
   if (!openAddDialog) openPage(); // the library's address
-  if (!addDialog) document.querySelector('dialog[open]')?.close();
-  const dialog = openAddDialog();
-  if (error) dialog.showError(error === 'tooLarge' ? TOO_LARGE : UNREADABLE);
-  else dialog.load(new File([bytesOf(base64)], name));
+  if (!addDialog?.isOpen()) document.querySelector('dialog[open]')?.close();
+  const read = new Promise(resolve => (fileComing = resolve));
+  openAddDialog().load(read, () => {
+    fileComing = null; // the activity won't give it: a dialog waiting for it would stay in memory
+    window.android?.dropPickedFile();
+  });
+};
+window.appOpenFile = ({ name, base64, error }) => {
+  if (error) fileComing?.({ error: error === 'tooLarge' ? TOO_LARGE : UNREADABLE });
+  else fileComing?.(readPgnFile(new File([bytesOf(base64)], name)));
+  fileComing = null;
   return true;
 };
 
@@ -85,7 +96,7 @@ export function renderLibrary(root, pageLoaded) {
     showOpenings();
     list.lastElementChild.scrollIntoView({ block: 'nearest' });
   };
-  openAddDialog = () => addDialog ?? showAddDialog(showAdded);
+  openAddDialog = () => (addDialog?.isOpen() ? addDialog : showAddDialog(showAdded));
   root.append(
     h('header', {}, h('h1', {}, h('span.mark', {}, '♞'), 'Openings')),
     scroller,
@@ -95,8 +106,9 @@ export function renderLibrary(root, pageLoaded) {
   // An Add dialog kept in the library's history entry was open when Android restarted the app, and
   // opens again. On the library shown again while the page runs, it was open when the user left
   // the library in a desktop browser, which closed it (app.js), and is let go.
-  if (pageState().addDraft) {
-    if (pageLoaded) openAddDialog();
+  const draft = pageState().addDraft;
+  if (draft) {
+    if (pageLoaded) showAddDialog(showAdded, draft);
     else savePageState({ addDraft: undefined });
   }
   return () => {
@@ -197,8 +209,9 @@ const UNREADABLE = 'Could not read this file.';
 const TOO_LARGE = 'This file is too large to be a PGN of openings.';
 const UNREADABLE_PGN = 'Could not read this PGN.';
 
-// A chosen file's text, or the message that says why it can't be added.
+// A chosen file's name and text, or the message that says why it can't be added.
 async function readPgnFile(file) {
+  const { name } = file;
   if (file.size > MAX_FILE_BYTES) return { error: TOO_LARGE };
   let text;
   try {
@@ -208,7 +221,7 @@ async function readPgnFile(file) {
   }
   // A file that isn't text, such as a photo picked by mistake, has NUL characters; a PGN has none.
   if (text.includes('\0')) return { error: 'This file is not a PGN.' };
-  return { text };
+  return { name, text };
 }
 
 // fn, called once the calls to the returned function pause for `ms`; its cancel() drops a call that
@@ -224,23 +237,34 @@ function afterPause(fn, ms) {
 }
 
 // Reads the Add dialog's PGN: from the files chosen, and from its text into a move tree.
-// - readFile(file) gives the file's { text } or { error } once it is read, or null if something
-//   came after it: a file from the cloud can take a while to read, and meanwhile the user may
-//   choose another, write the PGN themselves or close the dialog, and only the last of these
-//   counts. dropFile() drops a file still being read.
+// - readFile(fileRead, onDrop) takes a promise of a file's { name, text } or { error }, and gives
+//   that once the file is read, or null if something came after it: a file from the cloud can take
+//   a while to read, and meanwhile the user may choose another, write the PGN themselves or close
+//   the dialog, and only the last of these counts. dropFile() drops a file still being read,
+//   calling its onDrop(), if it has one.
 // - readTree(text) reads a text's move tree once, so that the note on what it leaves out and the
 //   saving share the reading. The tree is null if the reader fails, which no PGN is known to make
 //   it do.
 function pgnReader() {
   let lastFile = 0;
+  let lastOnDrop = null; // the onDrop() of the file being read
+  const dropFile = () => {
+    lastFile++;
+    lastOnDrop?.();
+    lastOnDrop = null;
+  };
   let parsed = { text: null, tree: null };
   return {
-    async readFile(file) {
-      const thisFile = ++lastFile;
-      const read = await readPgnFile(file);
-      return thisFile === lastFile ? read : null;
+    async readFile(fileRead, onDrop = null) {
+      dropFile();
+      lastOnDrop = onDrop;
+      const thisFile = lastFile;
+      const read = await fileRead;
+      if (thisFile !== lastFile) return null;
+      lastOnDrop = null;
+      return read;
     },
-    dropFile: () => lastFile++,
+    dropFile,
     readTree(text) {
       if (parsed.text !== text) {
         parsed = { text, tree: null };
@@ -256,11 +280,11 @@ function pgnReader() {
 }
 
 // The Add dialog. Calls done() once the opening is saved. Returns what a file chosen across a
-// restart needs: load(file), and showError(message) for one that the activity didn't hand over.
-// While it is open, what it has is kept in the library's history entry, which survives Android
-// restarting the app, and it opens with that again (renderLibrary).
-function showAddDialog(done) {
-  const draft = pageState().addDraft;
+// restart needs (appFileComing): load(fileRead, onDrop), as for a file chosen in the dialog
+// (pgnReader), and isOpen(). While it is open, what it has is kept in the library's history entry,
+// which survives Android restarting the app, and it opens with that again, as `draft`
+// (renderLibrary).
+function showAddDialog(done, draft = null) {
   const reader = pgnReader();
   // Until the last file chosen is read, the dialog says so and can't add.
   const reading = h('p.muted', { hidden: true }, 'Reading the file…');
@@ -300,9 +324,9 @@ function showAddDialog(done) {
   // nameFromFile is the name last taken from a file.
   let nameFromFile = draft?.nameFromFile ?? '';
   const showError = message => (errorBox.textContent = message);
-  const load = async file => {
+  const load = async (fileRead, onDrop) => {
     showReading(true);
-    const read = await reader.readFile(file);
+    const read = await reader.readFile(fileRead, onDrop);
     if (!read) return; // another file was chosen, PGN written or the dialog closed meanwhile
     showReading(false);
     if (read.error) {
@@ -311,7 +335,7 @@ function showAddDialog(done) {
     }
     pgn.value = read.text;
     if (!name.value.trim() || name.value === nameFromFile) {
-      name.value = nameFromFile = file.name.replace(/\.[^.]*$/, '');
+      name.value = nameFromFile = read.name.replace(/\.[^.]*$/, '');
       checkName(name);
     }
     pgnChanged();
@@ -323,7 +347,7 @@ function showAddDialog(done) {
     onchange: () => {
       const file = fileInput.files[0];
       fileInput.value = ''; // so that choosing the same file again reads it again
-      if (file) load(file);
+      if (file) load(readPgnFile(file));
     },
   });
   const colourChoice = colour =>
@@ -368,7 +392,7 @@ function showAddDialog(done) {
     ),
   );
   const form = dialog.querySelector('form');
-  const thisDialog = { load, showError };
+  const thisDialog = { load, isOpen: () => dialog.open };
   // Text too long to keep across a restart keeps nothing (MAX_KEPT_TEXT). What the dialog has is
   // kept once changes pause (KEEP_DELAY_MS), and at once for a file: Chromium ignores a page's
   // changes to its history past 200 in 10 seconds, as a key held down would make. Once the library
@@ -382,9 +406,12 @@ function showAddDialog(done) {
   };
   const keepDraftSoon = afterPause(keepDraft, KEEP_DELAY_MS);
   form.addEventListener('input', keepDraftSoon);
+  // The close event comes a moment after the dialog closes, when a new Add dialog may have opened
+  // (appFileComing), whose page state is its own.
   dialog.addEventListener('close', () => {
     reader.dropFile(); // a file still being read
     showWarning.cancel();
+    if (addDialog !== thisDialog) return;
     addDialog = null; // and a change still waiting to be kept is dropped (keepDraft)
     savePageState({ addDraft: undefined });
   });
@@ -413,6 +440,8 @@ function showAddDialog(done) {
     }
   });
   addDialog = thisDialog;
+  // What a closed Add dialog kept, if its close event hasn't come yet, isn't this one's.
+  if (!draft) savePageState({ addDraft: undefined });
   return thisDialog;
 }
 

@@ -315,12 +315,13 @@ test('reopens an opening where it was left after a restart on the library', asyn
 });
 
 test('opens the library for a file chosen during an Android restart, from an opening', async () => {
-  go(`#/opening/${addItalian()}`); // opened while the file was being read
+  go(`#/opening/${addItalian()}`); // opened just before the activity tells of the file
 
-  expect(window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) })).toBe(true);
+  window.appFileComing();
 
   expect(shownPage()).toBe('library');
   expect(location.hash).toBe('#/');
+  expect(window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) })).toBe(true);
   await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Italian');
 });
 
