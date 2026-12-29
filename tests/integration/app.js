@@ -48,18 +48,28 @@ export const expectBoard = (page, fen) =>
 // The arrows drawn on the board, such as "f1b5".
 export const boardArrows = page => board(page).evaluate(arrows);
 
+// Where a square's centre is on the board, from its top left corner, once chessground has sized
+// the board, which it does in the frame after it makes it. (A page can show its text first.)
+async function squareOnBoard(page, square) {
+  const cgBoard = page.locator('cg-board');
+  await expect
+    .poll(() => cgBoard.evaluate(el => el.getBoundingClientRect().width))
+    .toBeGreaterThan(0);
+  return board(page).evaluate(squareCentre, square);
+}
+
 // Plays a move by tapping its two squares.
 export async function playMove(page, from, to) {
   for (const square of [from, to]) {
-    const position = await board(page).evaluate(squareCentre, square);
+    const position = await squareOnBoard(page, square);
     await page.locator('cg-board').tap({ position });
   }
 }
 
 // Where a square's centre is on the page.
 async function pointOf(page, square) {
+  const { x, y } = await squareOnBoard(page, square);
   const box = await page.locator('cg-board').boundingBox();
-  const { x, y } = await board(page).evaluate(squareCentre, square);
   return { x: box.x + x, y: box.y + y };
 }
 

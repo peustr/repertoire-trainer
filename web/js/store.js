@@ -15,8 +15,8 @@ export const openings = () => read('openings') ?? [];
 export const opening = id => openings().find(o => o.id === id);
 export const pgn = id => localStorage.getItem(pgnKey(id));
 
-// Adds an opening with its PGN: `entry` is the opening's { name, colour } and its summary. The id
-// is the time it was added, moved on a millisecond at a time while another opening has it.
+// Adds an opening with its PGN: `entry` is the opening's { name, colour } and its summary. Returns
+// its id: the time it was added, moved on a millisecond at a time while another opening has it.
 export function addOpening(entry, pgnText) {
   const list = openings();
   let time = Date.now();
@@ -29,6 +29,7 @@ export function addOpening(entry, pgnText) {
     localStorage.removeItem(pgnKey(id));
     throw error;
   }
+  return id;
 }
 
 export function renameOpening(id, name) {

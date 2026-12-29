@@ -39,13 +39,16 @@ export async function setWindowSize(width, height) {
   onTestFinished(() => page.viewport(viewport.width, viewport.height));
 }
 
-// Doubles the text of the elements `selector` matches, as Android's largest font size does. (On
-// Android the page's em lengths stay as they are: MainActivityTest checks the page there.)
-export const doubleText = (selector, size) => {
+// Scales the text of the elements `selector` matches, `size` px, by `scale`, as Android's font size
+// does; its largest doubles it. (On Android the page's em lengths stay as they are:
+// MainActivityTest checks the page there.)
+export const scaleText = (selector, size, scale) => {
   const style = document.head.appendChild(document.createElement('style'));
-  style.textContent = `${selector} { font-size: ${2 * size}px !important }`;
+  style.textContent = `${selector} { font-size: ${scale * size}px !important }`;
   onTestFinished(() => style.remove());
 };
+
+export const doubleText = (selector, size) => scaleText(selector, size, 2);
 
 export const button = name => page.getByRole('button', { name, exact: true });
 

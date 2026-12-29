@@ -20,6 +20,7 @@ import {
   doubleText,
   OPENING_ID,
   openingOf,
+  scaleText,
   setWindowSize,
   showPage,
   tap,
@@ -106,8 +107,8 @@ function colourOf(value) {
   return colour;
 }
 
-// Android's largest font size doubles every text size of the page.
-function doubleAllText() {
+// Scales every text size of the page, as Android's font size does; its largest doubles them.
+function scaleAllText(scale) {
   for (const [selector, size] of [
     ['body', 15],
     ['h1', 18],
@@ -120,7 +121,7 @@ function doubleAllText() {
     ['.engine-lines', 13],
     ['.depth', 12],
   ]) {
-    doubleText(selector, size);
+    scaleText(selector, size, scale);
   }
 }
 
@@ -509,6 +510,37 @@ describe('exploring moves that are not in the PGN', () => {
   });
 });
 
+// Chessground tells the page of a move a millisecond after it is made. `action` runs in the tap
+// that makes the move, after chessground has taken it, so that it comes in between.
+async function playMoveThen(boardEl, from, to, action) {
+  await tapSquare(boardEl, from);
+  boardEl.addEventListener('mousedown', action, { once: true });
+  await tapSquare(boardEl, to);
+  await new Promise(resolve => setTimeout(resolve, 10));
+}
+
+describe('a move chessground reports late', () => {
+  test('is dropped if another position was shown in the meantime', async () => {
+    const { boardEl } = showOpening('1. e4 e5 *');
+
+    await playMoveThen(boardEl, 'e2', 'e4', () => button('Next move').element().click());
+
+    expect(activeMove()).toBe('1.e4');
+    expect(scratchMoves()).toEqual([]);
+  });
+
+  test('is dropped if the page was left in the meantime', async () => {
+    const { boardEl, leave } = showOpening('1. e4 e5 *');
+    await stockfishSwitch().click();
+    expect(stockfish.workers).toHaveLength(1);
+
+    await playMoveThen(boardEl, 'e2', 'e4', leave);
+
+    expect(stockfish.workers).toHaveLength(1); // Stockfish isn't started again for the move
+    expect(stockfish.worker.terminated).toBe(true);
+  });
+});
+
 describe('the back gesture', () => {
   // MainActivity tells the page how far Android's back gesture reaches in from each side of the
   // window (appGestureZones()). The page is at most 520px wide, in the middle: on a wider screen
@@ -559,7 +591,7 @@ describe('the back gesture', () => {
 
 describe('short windows', () => {
   test("shows a kept scratch line's moves on the PGN move, at the largest font size", async () => {
-    doubleAllText();
+    scaleAllText(2);
     await exploreInWindow(360, 780, true, 3, `1. e4 {${'A plan to remember. '.repeat(12)}} e5 *`);
 
     for (let i = 0; i < 13; i++) await button('Previous move').click();
@@ -687,7 +719,7 @@ describe('short windows', () => {
     [5, 412, 850, true],
   ])('fits the page, with %i Stockfish lines, in %ix%i; largest font size: %s', async (...args) => {
     const [lines, width, height, largestFont] = args;
-    if (largestFont) doubleAllText();
+    if (largestFont) scaleAllText(2);
     await showInWindow(width, height, true, lines);
 
     expect(pageScrolls()).toBe(false);
@@ -741,6 +773,22 @@ describe('the header', () => {
     const switchTop = document.querySelector('.switch').getBoundingClientRect().top;
     expect(switchTop).toBeLessThan(title().getBoundingClientRect().bottom);
     expect(title().scrollHeight > title().clientHeight ? 'cut short' : 'whole').toBe(shown);
+  });
+});
+
+describe('the controls under the board', () => {
+  // At Android's largest font size, 200%, in a window 280px wide.
+  test('fit a narrow window at the largest font size, each a 48px touch target', async () => {
+    await setWindowSize(280, 700);
+    scaleAllText(2);
+    showOpening();
+
+    const app = document.querySelector('#app');
+    expect(app.scrollWidth).toBe(app.clientWidth); // the page doesn't scroll sideways
+    for (const control of document.querySelectorAll('.controls button')) {
+      expect(control.scrollWidth).toBeLessThanOrEqual(control.clientWidth);
+      expect(control.getBoundingClientRect().width).toBeGreaterThanOrEqual(48);
+    }
   });
 });
 
@@ -963,12 +1011,198 @@ describe('reopening', () => {
   });
 });
 
+// The first text `san` of a Stockfish line, as a range of the page.
+function rangeOf(lineEl, san) {
+  const walker = document.createTreeWalker(lineEl, NodeFilter.SHOW_TEXT);
+  let text;
+  while ((text = walker.nextNode()) && !text.data.includes(san));
+  const range = document.createRange();
+  range.setStart(text, text.data.indexOf(san));
+  range.setEnd(text, text.data.indexOf(san) + san.length);
+  return range;
+}
+
+// The width of a text in an element's font.
+function textWidth(el, text) {
+  const context = document.createElement('canvas').getContext('2d');
+  context.font = getComputedStyle(el).font;
+  return context.measureText(text).width;
+}
+
+// Where an element's text is drawn, from a screenshot: the x of each of its columns with a pixel
+// much lighter than the dark page (style.css).
+async function inkColumns(el) {
+  const box = el.getBoundingClientRect();
+  const image = new Image();
+  const shot = await page.screenshot({ element: el, base64: true, save: false });
+  image.src = `data:image/png;base64,${shot}`;
+  await image.decode();
+  const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+  context.drawImage(image, 0, 0);
+  const { data } = context.getImageData(0, 0, image.width, image.height);
+  const columns = [];
+  for (let x = 0; x < image.width; x++) {
+    for (let y = 0; y < image.height; y++) {
+      if (data[(y * image.width + x) * 4] > 100) {
+        columns.push(box.left + (x * box.width) / image.width);
+        break;
+      }
+    }
+  }
+  return columns;
+}
+
+// How the text `san` of a Stockfish line shows: 'whole', 'cut' by a box around it (counting the
+// ellipsis that a box with its text cut short draws at its end), or 'none' of it, as out of the
+// sight of any such box.
+function howShown(lineEl, san) {
+  const range = rangeOf(lineEl, san);
+  const shown = range.getBoundingClientRect();
+  let how = 'whole';
+  const outside = lineEl.parentElement;
+  for (let box = range.startContainer.parentElement; box !== outside; box = box.parentElement) {
+    const style = getComputedStyle(box);
+    if (style.overflowX === 'visible') continue;
+    const sight = box.getBoundingClientRect();
+    if (shown.bottom <= sight.top || shown.top >= sight.bottom || shown.left >= sight.right) {
+      return 'none';
+    }
+    const cutShort = box.scrollWidth > box.clientWidth && style.textOverflow === 'ellipsis';
+    const ellipsis = cutShort ? textWidth(box, '…') : 0;
+    const end = sight.right - parseFloat(style.paddingRight) - ellipsis;
+    if (shown.left < sight.left || shown.right > end) how = 'cut';
+  }
+  return how;
+}
+const shownWhole = (lineEl, san) => howShown(lineEl, san) === 'whole';
+
 describe('Stockfish', () => {
   // The start position's best line by Stockfish, twelve moves long.
   const BEST_LINE = 'e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d4 e5d4 c3d4 c5b4';
+  // Lines from the Ruy Lopez below: three from Black's 10th move (10... Nbd7 11. Nbd2 Bb7 12. Bc2
+  // Re8, 10... Bb7 11. Nbd2 Re8 12. Bc2 Bf8, and 10... a5 11. Nbd2 Bb7 12. Bc2 Re8), and one from
+  // White's 11th (11. Nbd2 Bb7 12. Bc2 Re8 13. Nf1).
+  const BLACKS_10TH = 'b8d7 b1d2 c8b7 b3c2 f8e8';
+  const BLACKS_BISHOP = 'c8b7 b1d2 f8e8 b3c2 e7f8';
+  const BLACKS_PAWN = 'a6a5 b1d2 c8b7 b3c2 f8e8';
+  const WHITES_11TH = 'b1d2 c8b7 b3c2 f8e8 d2f1';
+
+  const RUY_LOPEZ =
+    '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O ' +
+    '9. h3 Nb8 10. d4 Nbd7 *';
+
+  test("shows a line's first move whole at the largest font size on a narrow screen", async () => {
+    await setWindowSize(320, 640);
+    scaleAllText(2);
+    restartWith({ at: Array(19).fill(0), engine: true });
+    showOpening(RUY_LOPEZ);
+
+    stockfish.say(info(12, { cp: 20, pv: BLACKS_10TH }));
+
+    await expect.poll(engineLines).toHaveLength(1);
+    const line = document.querySelector('.engine-lines .line');
+    expect(shownWhole(line, 'Re8')).toBe(false); // the row is too narrow for the whole line
+    expect(shownWhole(line, 'Nbd7')).toBe(true);
+  });
+
+  // A part of a move number reads as another number: "1…" for "10...". The number goes only when
+  // it doesn't fit beside the first move. A part of the " …" that ends the later moves reads as a
+  // full stop, and "…" without the space as a move cut short ("e5…"): they go when it doesn't fit.
+  // A later move's number shows only with its move: "12. …" reads as a move cut short.
+  test.each([
+    { width: 335, scale: 1, ply: 19, pv: BLACKS_10TH, number: '10...', first: 'Nbd7' },
+    { width: 320, scale: 2, ply: 0, pv: BEST_LINE, number: '1.', first: 'e4' },
+    { width: 412, scale: 1.15, ply: 0, pv: BEST_LINE, number: '1.', first: 'e4' },
+    { width: 393, scale: 1.5, ply: 19, pv: BLACKS_10TH, number: '10...', first: 'Nbd7' },
+    { width: 412, scale: 1.8, ply: 19, pv: BLACKS_10TH, number: '10...', first: 'Nbd7' },
+    { width: 360, scale: 2, ply: 19, pv: BLACKS_10TH, number: '10...', first: 'Nbd7' },
+    { width: 320, scale: 2, ply: 19, pv: BLACKS_10TH, number: '10...', first: 'Nbd7' },
+    { width: 320, scale: 2, ply: 19, pv: BLACKS_BISHOP, number: '10...', first: 'Bb7' },
+    { width: 286, scale: 2, ply: 19, pv: BLACKS_PAWN, number: '10...', first: 'a5' },
+    { width: 393, scale: 2, ply: 20, pv: WHITES_11TH, number: '11.', first: 'Nbd2' },
+  ])(
+    'shows the move number and the "…" whole or not at all: $first, $width px wide, text ×$scale',
+    async ({ width, scale, ply, pv, number, first }) => {
+      await setWindowSize(width, 800);
+      scaleAllText(scale);
+      restartWith({ at: Array(ply).fill(0), engine: true });
+      showOpening(RUY_LOPEZ);
+
+      stockfish.say(info(12, { cp: 20, pv }));
+
+      await expect.poll(engineLines).toHaveLength(1);
+      const line = document.querySelector('.engine-lines .line');
+      expect(howShown(line, first)).toBe('whole');
+      const shown = howShown(line, number);
+      expect(shown).not.toBe('cut');
+      const box = text => rangeOf(line, text).getBoundingClientRect();
+      if (shown === 'whole') {
+        expect(box(number).top).toBeCloseTo(box(first).top, 0); // on the first move's row
+        expect(box(number).right).toBeLessThanOrEqual(box(first).left);
+      } else {
+        const room = line.querySelector('.pv').getBoundingClientRect().width;
+        expect(box(`${number} `).width + box(first).width).toBeGreaterThan(room);
+      }
+      const rest = line.querySelector('.pv-rest');
+      if (rest.getBoundingClientRect().top < box(first).bottom) {
+        expect(rest.getBoundingClientRect().width).toBeGreaterThanOrEqual(textWidth(rest, ' …'));
+        // Past the later moves shown whole, the row draws only the "…": no part of a move.
+        const end = rest.getBoundingClientRect().right - textWidth(rest, '…');
+        const shownTo = Math.max(
+          rest.getBoundingClientRect().left,
+          ...[...rest.children]
+            .map(move => move.getBoundingClientRect().right)
+            .filter(x => x <= end),
+        );
+        const drawn = await inkColumns(line.querySelector('.pv-moves'));
+        const ellipsis = drawn.filter(x => x > shownTo);
+        const ellipsisStart = Math.min(...ellipsis);
+        expect(Math.max(...ellipsis) - ellipsisStart).toBeLessThanOrEqual(textWidth(rest, '…'));
+        // and a space before it: the gap is a space wider than the gap between two letters
+        const moveEnd = Math.max(...drawn.filter(x => x < ellipsisStart));
+        expect(ellipsisStart - moveEnd).toBeGreaterThanOrEqual(textWidth(rest, ' '));
+        const drawnIn = san => {
+          const { left, right } = rangeOf(line, san).getBoundingClientRect();
+          return drawn.some(x => x >= left && x <= right && x < ellipsisStart);
+        };
+        for (const [, laterNumber, move] of rest.textContent.matchAll(/(\d+\.) (\S+)/g)) {
+          expect(drawnIn(laterNumber)).toBe(drawnIn(move));
+        }
+      }
+    },
+  );
+
+  // A promotion, as long a move as there is, as the first move of Stockfish's line at the largest
+  // font size.
+  async function showPromotionLine(width) {
+    await setWindowSize(width, 800);
+    scaleAllText(2);
+    restartWith({ at: Array(8).fill(0), engine: true });
+    showOpening('1. e4 d5 2. exd5 e5 3. dxe6 Nf6 4. e7 Nc6 *');
+    stockfish.say(info(12, { cp: 900, pv: 'e7d8q e8d8 b1c3' })); // White's, to move
+    await expect.poll(engineLines).toHaveLength(1);
+    return document.querySelector('.engine-lines .line');
+  }
+
+  // It nearly fills the row of the narrowest phone, once the move number goes with its space.
+  test('shows a long first move whole on the narrowest phone', async () => {
+    const line = await showPromotionLine(320);
+
+    expect(howShown(line, '5.')).toBe('none');
+    expect(howShown(line, 'exd8=Q+')).toBe('whole');
+  });
+
+  // A narrower window cuts it. Its start shows, which tells the move.
+  test("shows the start of a first move too long for a line's row", async () => {
+    const line = await showPromotionLine(300);
+
+    expect(howShown(line, 'exd8=Q+')).toBe('cut');
+    const start = rangeOf(line, 'exd8=Q+').getBoundingClientRect().left;
+    expect(start).toBeGreaterThanOrEqual(line.querySelector('.pv').getBoundingClientRect().left);
+  });
 
   test('fits each line in its row at the largest font size', async () => {
-    doubleAllText();
+    scaleAllText(2);
     showOpening();
     await stockfishSwitch().click();
 
@@ -1018,13 +1252,20 @@ describe('Stockfish', () => {
     await expect.poll(() => engineLines().length).toBe(1);
 
     const box = document.querySelector('.engine-lines').getBoundingClientRect();
-    const depth = document.querySelector('.engine-lines .depth').getBoundingClientRect();
-    expect(depth.right).toBeLessThanOrEqual(box.right);
-    // The moves are cut, ending in "…": the text that isn't drawn can't be measured, so the styles
+    const line = document.querySelector('.engine-lines .line');
+    expect(line.querySelector('.depth').getBoundingClientRect().right).toBeLessThanOrEqual(
+      box.right,
+    );
+    expect(shownWhole(line, '1.')).toBe(true); // the later moves give way first
+    expect(shownWhole(line, 'e4')).toBe(true);
+    const space = rangeOf(line, 'e4').getBoundingClientRect().left;
+    expect(space - rangeOf(line, '1.').getBoundingClientRect().right).toBeGreaterThan(2);
+    expect(shownWhole(line, 'exd4')).toBe(false);
+    // The moves cut short end in "…": the text that isn't drawn can't be measured, so the styles
     // that cut it are checked.
-    const moves = document.querySelector('.engine-lines .pv');
-    expect(moves.scrollWidth).toBeGreaterThan(moves.clientWidth);
-    expect(getComputedStyle(moves)).toMatchObject({
+    const cutMoves = line.querySelector('.pv-rest');
+    expect(cutMoves.scrollWidth).toBeGreaterThan(cutMoves.clientWidth);
+    expect(getComputedStyle(cutMoves)).toMatchObject({
       overflowX: 'hidden',
       textOverflow: 'ellipsis',
     });
@@ -1151,6 +1392,68 @@ describe('Stockfish', () => {
     expect(stockfish.worker.received.at(-1)).toBe('stop');
   });
 
+  // The eval bar's score as shown, or null while it shows none (keeping its room).
+  const shownScore = () => {
+    expect(evalBar().getBoundingClientRect().height).toBeGreaterThan(0);
+    return evalBar().checkVisibility({ visibilityProperty: true }) ? whiteShareOfBar() : null;
+  };
+  const FOOLS_MATE = '1. f3 e5 2. g4 Qh4# *';
+
+  test('shows no score on the eval bar until Stockfish scores the new position', async () => {
+    restartWith({ at: Array(4).fill(0), engine: true });
+    showOpening(FOOLS_MATE);
+    expect(shownScore()).toBe(0);
+
+    await button('Previous move').click();
+
+    expect(engineMessage()).toBe('Analysing…');
+    expect(shownScore()).toBe(null);
+    stockfish.say(info(12, { cp: 1500, pv: 'd8h4' })); // Black's, to move
+    await expect.poll(shownScore).toBeCloseTo(2.46, 1);
+  });
+
+  // The eval bar's score as the bar draws it, which slides from one score to the next.
+  const drawnScore = () =>
+    (100 * document.querySelector('.eval-fill').getBoundingClientRect().width) /
+    evalBar().getBoundingClientRect().width;
+
+  test("draws a new position's first score at once on the eval bar", async () => {
+    restartWith({ at: Array(3).fill(0), engine: true });
+    showOpening(FOOLS_MATE);
+    stockfish.say(info(12, { cp: 1500, pv: 'd8h4' }), 'bestmove d8h4'); // Black's, to move
+    await expect.poll(drawnScore).toBeCloseTo(2.46, 0);
+
+    await button('Previous move').click();
+    stockfish.say(info(12, { cp: 30, pv: 'g2g4' })); // White's
+
+    await expect.poll(shownScore).toBeGreaterThan(50);
+    expect(drawnScore()).toBeCloseTo(whiteShareOfBar(), 0);
+  });
+
+  test('draws the score of a game ended at once on the eval bar', async () => {
+    restartWith({ at: Array(6).fill(0), engine: true });
+    showOpening('1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# *');
+    stockfish.say(info(12, { cp: -300, pv: 'h5f7' }), 'bestmove h5f7'); // White's, to move
+    await expect.poll(drawnScore).toBeLessThan(30);
+
+    await button('Next move').click();
+
+    expect(engineMessage()).toBe('Checkmate');
+    expect(drawnScore()).toBeCloseTo(100, 0);
+  });
+
+  test('shows a score Stockfish found before at once', async () => {
+    restartWith({ at: Array(3).fill(0), engine: true });
+    showOpening(FOOLS_MATE);
+    stockfish.say(info(12, { cp: 1500, pv: 'd8h4' }), 'bestmove d8h4');
+    await button('Previous move').click();
+    expect(shownScore()).toBe(null);
+
+    await button('Next move').click();
+
+    expect(shownScore()).toBeCloseTo(2.46, 1);
+  });
+
   test('reopens on checkmate without starting Stockfish, the bar full for the winner', async () => {
     restartWith({ at: Array(7).fill(0), engine: true });
 
@@ -1165,6 +1468,7 @@ describe('Stockfish', () => {
     showOpening();
     await stockfishSwitch().click();
     stockfish.say(info(12, { cp: 300, pv: 'e2e4' }));
+    await expect.poll(shownScore).not.toBe(null);
 
     stockfish.crash();
 

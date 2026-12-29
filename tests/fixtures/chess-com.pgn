@@ -1,0 +1,35 @@
+[Event "Live Chess"]
+[Site "Chess.com"]
+[Date "2026.12.20"]
+[Round "-"]
+[White "PlayerOne"]
+[Black "PlayerTwo"]
+[Result "1-0"]
+[Timezone "UTC"]
+[ECO "C53"]
+[ECOUrl "https://www.chess.com/openings/Italian-Game-Giuoco-Piano-Game-Center-Attack"]
+[UTCDate "2026.12.20"]
+[UTCTime "10:00:00"]
+[WhiteElo "1500"]
+[BlackElo "1480"]
+[TimeControl "600"]
+[Termination "PlayerOne won by resignation"]
+[StartTime "10:00:00"]
+[EndDate "2026.12.20"]
+[EndTime "10:10:00"]
+[Link "https://www.chess.com/game/live/100000000"]
+
+1. e4 {[%clk 0:09:58.5]} 1... e5 {[%clk 0:09:57.1]} 2. Nf3 {[%clk 0:09:55]} 2... Nc6
+{[%clk 0:09:54.2]} 3. Bc4 {[%clk 0:09:50]} 3... Bc5 {[%clk 0:09:49]} 4. c3 {[%clk
+0:09:45]} 4... Nf6 {[%clk 0:09:40]} 5. d4 {[%clk 0:09:30]} 5... exd4 {[%clk 0:09:20]} 1-0
+
+[Event "Two Knights"]
+[Site "Chess.com"]
+[Date "2026.12.20"]
+[Round "?"]
+[White "?"]
+[Black "?"]
+[Result "0-1"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 {The Fried Liver try.} 4... d5 5. exd5 Na5 (5...
+Nxd5 $2 6. Nxf7 Kxf7 7. Qf3+) 6. Bb5+ c6 0-1

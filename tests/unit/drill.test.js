@@ -4,6 +4,7 @@
 // the user's starts can end up to that much early. The exact length of each pause is checked where
 // the app starts it on its own; after a move of the user's, the tests wait the whole pause.
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
 import { renderDrill } from '../../web/js/drill.js';
 import { expectArrows, expectPosition, isFlipped, playMove } from './helpers/board.js';
 import { watchListeners } from './helpers/listeners.js';
@@ -213,17 +214,30 @@ describe('moves that are not the line’s', () => {
     }
   });
 
-  test('"Show move" draws the move, through more wrong tries, till the user plays it', async () => {
+  test('"Show move" draws and names the move, through wrong tries, till it is played', async () => {
     const { boardEl } = showDrill(OPEN_GAMES);
     await playMove(boardEl, 'd2', 'd4');
 
     await button('Show move').click();
     await expectArrows(boardEl, ['e2e4']);
+    expect(status()).toBe('Play 1. e4.');
     await playMove(boardEl, 'c2', 'c4');
     await expectArrows(boardEl, ['e2e4']);
+    expect(status()).toBe('Not this move. Play 1. e4.');
     await playMove(boardEl, 'e2', 'e4');
 
     await expectArrows(boardEl, []);
+    expect(status()).toBe('');
+  });
+
+  test('tells a screen reader of each change of the status', async () => {
+    const { boardEl } = showDrill(OPEN_GAMES);
+    const statusRegion = page.getByRole('status');
+    await expect.element(statusRegion).toHaveTextContent('Your move');
+
+    await playMove(boardEl, 'd2', 'd4');
+
+    await expect.element(statusRegion).toHaveTextContent('Not this move. Try again.');
   });
 
   test('draws the move only when asked, again at each turn', async () => {
@@ -325,13 +339,16 @@ describe('moves that are not the line’s', () => {
     expect(boardEl.classList.contains('wrong')).toBe(false);
   });
 
-  test('"Show move" draws the move after a move of another line too', async () => {
+  test('"Show move" draws and names the move after a move of another line too', async () => {
     const { boardEl } = showDrill(pgnOf('1. e4 e5 *', '1. d4 d5 *'));
     await playMove(boardEl, 'd2', 'd4');
 
     await button('Show move').click();
 
     await expectArrows(boardEl, ['e2e4']);
+    expect(status()).toBe('Play 1. e4.');
+    await playMove(boardEl, 'd2', 'd4');
+    expect(status()).toBe('d4 belongs to another of your lines. Play 1. e4.');
   });
 
   test('counts no mistake for a line whose only other try was a move of another line', async () => {
@@ -443,9 +460,9 @@ describe('the end of the drill', () => {
   });
 
   // Android restarting the app: the page is left, and shown again with its history entry.
-  const restart = drill => {
+  const restart = (drill, pgn = OPEN_GAMES) => {
     drill.leave();
-    return showDrill(OPEN_GAMES);
+    return showDrill(pgn);
   };
 
   test('takes up its line after a restart, from move 1, with the mistakes before', async () => {
@@ -459,6 +476,42 @@ describe('the end of the drill', () => {
     await playOpenGames(boardEl, [0]);
 
     expect(text('.summary')).toContain('1 line with mistakes');
+  });
+
+  test('keeps a mistake made before a restart in the line it takes up', async () => {
+    const drill = showDrill(OPEN_GAMES);
+    await playMove(drill.boardEl, 'a2', 'a3');
+
+    const { boardEl } = restart(drill);
+    expect(title()).toBe('Line 1 of 2');
+    await playOpenGames(boardEl, [0, 0]);
+
+    expect(text('.summary')).toContain('1 line with mistakes');
+  });
+
+  test('counts a line with mistakes before and after a restart once', async () => {
+    const drill = showDrill(OPEN_GAMES);
+    await playMove(drill.boardEl, 'a2', 'a3');
+
+    const { boardEl } = restart(drill);
+    await playOpenGames(boardEl, [1, 0]);
+
+    expect(text('.summary')).toContain('1 line with mistakes');
+  });
+
+  test('counts no mistake for another repertoire move played before a restart', async () => {
+    const twoStarts = '1. e4 (1. d4 d5) 1... e5 *';
+    const drill = showDrill(twoStarts);
+    await playMove(drill.boardEl, 'd2', 'd4'); // in the second line, not the first
+    expect(status()).toBe('d4 belongs to another of your lines. Play this line’s move.');
+
+    const { boardEl } = restart(drill, twoStarts);
+    await playMove(boardEl, 'e2', 'e4');
+    waitFor(OPPONENT_DELAY_MS + NEXT_LINE_DELAY_MS);
+    await playMove(boardEl, 'd2', 'd4');
+    waitFor(OPPONENT_DELAY_MS + NEXT_LINE_DELAY_MS);
+
+    expect(text('.summary')).toContain('0 lines with mistakes');
   });
 
   test('goes on to the next line when the app restarts in the pause after a line', async () => {
@@ -487,6 +540,18 @@ describe('the end of the drill', () => {
     expect(text('.summary').replace(/(done|mistakes)/g, '$1 ')).toBe(
       '2 lines done 1 line with mistakes Back to opening',
     );
+  });
+
+  // In the status that a screen reader follows (role="status"), which stays: not every screen
+  // reader says a new one that comes with its text.
+  test('tells a screen reader how the drill went', async () => {
+    const drill = showDrill(OPEN_GAMES);
+    const statusRegion = document.querySelector('[role=status]');
+
+    await playOpenGames(drill.boardEl, [0, 1]);
+
+    expect(page.getByRole('status').element()).toBe(statusRegion);
+    expect(statusRegion.textContent).toContain('2 lines done1 line with mistakes');
   });
 
   test("stops the app's next move when the drill is left", () => {

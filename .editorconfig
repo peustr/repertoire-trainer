@@ -18,3 +18,7 @@ ktlint_code_style = android_studio
 
 [*.bat]
 end_of_line = crlf
+
+# ChessBase writes CRLF line endings: the test PGN in its form keeps them (.gitattributes).
+[tests/fixtures/chessbase.pgn]
+end_of_line = crlf

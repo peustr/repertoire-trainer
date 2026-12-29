@@ -707,14 +707,217 @@ describe('adding an opening', () => {
     await expect.element(pgnField()).toHaveValue(RETI);
   });
 
-  test('opens a file chosen during an Android restart in place of an open dialog', async () => {
+  test('opens a file chosen during an Android restart in place of another dialog', async () => {
+    addOpenings(1);
     showLibrary();
-    await button('Add opening').click(); // opened again while the file was being read
+    await button('Rename').click(); // opened while the file was being read
 
     window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
 
     expect(document.querySelectorAll('dialog[open]')).toHaveLength(1);
     await expect.element(nameField()).toHaveValue('Italian');
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+  });
+
+  // A pause after the last change in the dialog, which then keeps what it has (library.js).
+  const changesKept = () => new Promise(resolve => setTimeout(resolve, 200));
+  // Android restarting the app, a moment after the last change in the dialog: the page goes,
+  // without its dialog closing, and the page loaded anew shows the library in the same history
+  // entry.
+  const restart = async library => {
+    await changesKept();
+    library.leave();
+    document.querySelector('dialog')?.remove();
+    return showPage('library', renderLibrary, true);
+  };
+  const colourChosen = () => document.querySelector('input[name=colour]:checked').value;
+
+  test('opens the Add dialog anew after it was closed', async () => {
+    showLibrary();
+    await button('Add opening').click();
+    await pgnField().fill(ITALIAN_PGN);
+    await changesKept();
+    await button('Cancel').click();
+
+    await button('Add opening').click();
+
+    await expect.element(dialog()).toBeVisible();
+    await expect.element(pgnField()).toHaveValue('');
+  });
+
+  test('keeps the Add dialog as it was when Android restarts the app', async () => {
+    const library = showLibrary();
+    await button('Add opening').click();
+    await pgnField().fill(ITALIAN_PGN);
+    await nameField().fill('Practice');
+    await page.getByRole('radio', { name: 'Black' }).click();
+
+    await restart(library);
+
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    await expect.element(nameField()).toHaveValue('Practice');
+    expect(colourChosen()).toBe('black');
+    await button('Add').click();
+    expect(store.openings()).toMatchObject([{ name: 'Practice', colour: 'black' }]);
+  });
+
+  // The name typed, then a button pressed: a moment after, or at once, while the name still waits
+  // to be kept, as when the keyboard sends the word being typed as the button is tapped. A change
+  // still waiting to be kept is dropped.
+  const typeNameThenPress = {
+    'a moment after': async pressed => {
+      await nameField().fill('Practice');
+      await changesKept();
+      await button(pressed).click();
+    },
+    'right after': pressed => {
+      const name = nameField().element();
+      name.value = 'Practice';
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      button(pressed).element().click();
+    },
+  };
+  test.each([
+    { pressed: 'Cancel', when: 'a moment after', openings: [] },
+    { pressed: 'Cancel', when: 'right after', openings: [] },
+    { pressed: 'Add', when: 'a moment after', openings: [{ name: 'Practice' }] },
+    { pressed: 'Add', when: 'right after', openings: [{ name: 'Practice' }] },
+  ])(
+    'keeps no Add dialog after a restart once $pressed was pressed $when a change',
+    async ({ pressed, when, openings }) => {
+      const library = showLibrary();
+      await button('Add opening').click();
+      await pgnField().fill(ITALIAN_PGN);
+      await typeNameThenPress[when](pressed);
+      await expect.element(dialog()).not.toBeInTheDocument();
+
+      await restart(library);
+
+      expect(document.querySelector('dialog')).toBe(null);
+      expect(store.openings()).toMatchObject(openings);
+    },
+  );
+
+  // Chromium ignores a page's changes to its history past 200 in 10 seconds, as a key held down in
+  // the dialog would make. (The tests' browser runs without that limit: this puts it back.)
+  function limitHistoryChanges() {
+    const replaceState = history.replaceState.bind(history);
+    const made = [];
+    vi.spyOn(history, 'replaceState').mockImplementation((...args) => {
+      const now = performance.now();
+      while (made.length && now - made[0] > 10_000) made.shift();
+      if (made.length === 200) return;
+      made.push(now);
+      replaceState(...args);
+    });
+  }
+  // Types `text` into the field a character at a time, as fast as a key held down repeats.
+  function typeFast(field, text) {
+    for (const character of text) {
+      field.value += character;
+      field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    }
+  }
+  const TYPED = '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 '.repeat(10);
+
+  test('keeps the PGN typed in the Add dialog across a restart, however fast', async () => {
+    limitHistoryChanges();
+    const library = showLibrary();
+    await button('Add opening').click();
+    typeFast(pgnField().element(), TYPED);
+
+    await restart(library);
+
+    await expect.element(pgnField()).toHaveValue(TYPED);
+  });
+
+  test('keeps no Add dialog after a restart once Cancel was pressed, however fast', async () => {
+    limitHistoryChanges();
+    const library = showLibrary();
+    await button('Add opening').click();
+    typeFast(pgnField().element(), TYPED);
+    await changesKept();
+    await button('Cancel').click();
+
+    await restart(library);
+
+    expect(document.querySelector('dialog')).toBe(null);
+  });
+
+  test('keeps nothing of an Add dialog left with the library a moment after a change', async () => {
+    const library = showLibrary();
+    await button('Add opening').click();
+    await nameField().fill('Practice');
+
+    library.leave(); // before the dialog keeps the change
+    document.querySelector('dialog').remove();
+    await restart(showLibrary());
+
+    expect(document.querySelector('dialog')).toBe(null);
+  });
+
+  test('notes what the PGN of an Add dialog kept across a restart leaves out', async () => {
+    const library = showLibrary();
+    await button('Add opening').click();
+    await pgnField().fill('1. e4 e5 2. Ke3 *');
+
+    await restart(library);
+
+    const note = () => document.querySelector('dialog .warning').textContent;
+    await expect.poll(note).toBe('1 illegal move: 2.\u00a0Ke3. Lines through it stop before it.');
+  });
+
+  // What the dialog keeps takes room in the page's state, which Android keeps only up to a limit
+  // (MainActivity.kt): longer text keeps nothing.
+  test.each([
+    { pgnLength: 10_000, nameLength: 0, kept: true },
+    { pgnLength: 10_001, nameLength: 0, kept: false },
+    { pgnLength: 9_000, nameLength: 1_000, kept: true },
+    { pgnLength: 9_000, nameLength: 1_001, kept: false },
+  ])(
+    'keeps the Add dialog of a $pgnLength-character PGN, $nameLength-character name: $kept',
+    async ({ pgnLength, nameLength, kept }) => {
+      const longPgn = `{${'x'.repeat(pgnLength - 5)}} *`.padEnd(pgnLength, ' ');
+      const library = showLibrary();
+      await button('Add opening').click();
+      await pgnField().fill(longPgn);
+      await nameField().fill('n'.repeat(nameLength));
+
+      await restart(library);
+
+      expect(document.querySelector('dialog') !== null).toBe(kept);
+    },
+  );
+
+  // A file chosen in the picker, when Android restarts the app meanwhile, comes after the page
+  // with the dialog restored (MainActivity.kt).
+  test('puts a file chosen across a restart into the Add dialog it restores', async () => {
+    const library = showLibrary();
+    await button('Add opening').click();
+    await nameField().fill('Practice');
+    await page.getByRole('radio', { name: 'Black' }).click();
+    await restart(library);
+
+    window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
+
+    expect(document.querySelectorAll('dialog[open]')).toHaveLength(1);
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    await expect.element(nameField()).toHaveValue('Practice'); // as typed
+    expect(colourChosen()).toBe('black');
+  });
+
+  test('keeps a file chosen in the Add dialog across a restart, named after it', async () => {
+    const library = showLibrary();
+    window.appOpenFile({ name: 'Italian.pgn', base64: btoa(ITALIAN_PGN) });
+    await expect.element(nameField()).toHaveValue('Italian');
+
+    await restart(library);
+
+    await expect.element(pgnField()).toHaveValue(ITALIAN_PGN);
+    await expect.element(nameField()).toHaveValue('Italian');
+    // Another file names it after itself, the name not being one the user typed.
+    window.appOpenFile({ name: 'Reti.pgn', base64: btoa('1. Nf3 d5 *') });
+    await expect.element(nameField()).toHaveValue('Reti');
   });
 
   test('refuses a file too large for a PGN, chosen during an Android restart', async () => {
@@ -808,6 +1011,33 @@ test('shows the paste hint readably, with a contrast of 4.5:1 or more', async ()
   const textarea = pgnField().element();
   const hint = getComputedStyle(textarea, '::placeholder').color;
   expect(contrast(hint, getComputedStyle(textarea).backgroundColor)).toBeGreaterThanOrEqual(4.5);
+});
+
+// The colour buttons are drawn by their labels' boxes: the radio buttons themselves don't show.
+test('shows the colour that has the focus of the keyboard with a ring around it', async () => {
+  showLibrary();
+  await button('Add opening').click();
+
+  while (document.activeElement.type !== 'radio') await userEvent.tab();
+
+  const box = getComputedStyle(document.activeElement.nextElementSibling);
+  expect(box.outlineStyle).toBe('solid');
+  expect(parseFloat(box.outlineWidth)).toBeGreaterThanOrEqual(2);
+  const dialogColour = getComputedStyle(document.querySelector('dialog')).backgroundColor;
+  expect(contrast(box.outlineColor, dialogColour)).toBeGreaterThanOrEqual(3);
+});
+
+// A screen reader such as TalkBack frames the radio button of the colour it reads.
+test("has each colour's radio button cover its box, where a screen reader frames it", async () => {
+  showLibrary();
+  await button('Add opening').click();
+
+  for (const colour of ['White', 'Black']) {
+    const radio = page.getByRole('radio', { name: colour }).element();
+    const edges = ({ left, top, right, bottom }) => [left, top, right, bottom];
+    const box = radio.nextElementSibling.getBoundingClientRect();
+    expect(edges(radio.getBoundingClientRect())).toEqual(edges(box));
+  }
 });
 
 describe('renaming and deleting', () => {

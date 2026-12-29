@@ -26,16 +26,27 @@ const READ_DELAY_MS = 300;
 // (MainActivity.kt has the same limit.)
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
+// How long the Add dialog's contents must stay unchanged before it keeps them (showAddDialog).
+const KEEP_DELAY_MS = 100;
+
+// The most text, PGN and name together, that the Add dialog keeps across an Android restart
+// (showAddDialog). Android keeps the page's state only up to 100 KB (MainActivity.kt), where the
+// text takes two bytes a character if it has a character beyond Latin-1. That leaves room for the
+// rest of the state, which grows with the openings shown (session.js, remembered).
+const MAX_KEPT_TEXT = 10_000;
+
 // A file chosen just before Android restarted the app, or ended the page's process, arrives from
 // MainActivity.kt once the page has loaded, as { name, base64 }: its bytes in base64. Or, as
 // { name, error }, why the activity didn't hand it over: 'tooLarge', for a file larger than the
 // dialog takes, or 'unreadable'. It opens the library, if another page shows (the user may have
-// opened an opening while the file was read), and the Add dialog with the file, in place of any
-// dialog open. Returning true tells the activity that the page has the file.
-let openAddDialog = null; // set while the library shows
+// opened an opening while the file was read), and the Add dialog with the file: the one open, as
+// one restored with the page, which takes it as a file chosen there does, or a new one in place
+// of any other dialog. Returning true tells the activity that the page has the file.
+let openAddDialog = null; // set while the library shows; returns the Add dialog, opening it
+let addDialog = null; // the Add dialog while it is open
 window.appOpenFile = ({ name, base64, error }) => {
   if (!openAddDialog) openPage(); // the library's address
-  document.querySelector('dialog[open]')?.close();
+  if (!addDialog) document.querySelector('dialog[open]')?.close();
   const dialog = openAddDialog();
   if (error) dialog.showError(error === 'tooLarge' ? TOO_LARGE : UNREADABLE);
   else dialog.load(new File([bytesOf(base64)], name));
@@ -51,7 +62,8 @@ function bytesOf(base64) {
   return bytes;
 }
 
-export function renderLibrary(root) {
+// pageLoaded: whether the page has just loaded, as when Android restarted the app (app.js).
+export function renderLibrary(root, pageLoaded) {
   const list = h('ul.openings');
   const scroller = h('div.scroll', {}, list);
   // The list's place is kept in the library's history entry, for coming back from an opening and
@@ -73,15 +85,23 @@ export function renderLibrary(root) {
     showOpenings();
     list.lastElementChild.scrollIntoView({ block: 'nearest' });
   };
-  openAddDialog = () => showAddDialog(showAdded);
+  openAddDialog = () => addDialog ?? showAddDialog(showAdded);
   root.append(
     h('header', {}, h('h1', {}, h('span.mark', {}, '♞'), 'Openings')),
     scroller,
     h('footer', {}, h('button.primary', { onclick: openAddDialog }, 'Add opening')),
   );
   scroller.scrollTop = pageState().scrolled || 0;
+  // An Add dialog kept in the library's history entry was open when Android restarted the app, and
+  // opens again. On the library shown again while the page runs, it was open when the user left
+  // the library in a desktop browser, which closed it (app.js), and is let go.
+  if (pageState().addDraft) {
+    if (pageLoaded) openAddDialog();
+    else savePageState({ addDraft: undefined });
+  }
   return () => {
     openAddDialog = null;
+    addDialog = null;
   };
 }
 
@@ -203,48 +223,71 @@ function afterPause(fn, ms) {
   return call;
 }
 
+// Reads the Add dialog's PGN: from the files chosen, and from its text into a move tree.
+// - readFile(file) gives the file's { text } or { error } once it is read, or null if something
+//   came after it: a file from the cloud can take a while to read, and meanwhile the user may
+//   choose another, write the PGN themselves or close the dialog, and only the last of these
+//   counts. dropFile() drops a file still being read.
+// - readTree(text) reads a text's move tree once, so that the note on what it leaves out and the
+//   saving share the reading. The tree is null if the reader fails, which no PGN is known to make
+//   it do.
+function pgnReader() {
+  let lastFile = 0;
+  let parsed = { text: null, tree: null };
+  return {
+    async readFile(file) {
+      const thisFile = ++lastFile;
+      const read = await readPgnFile(file);
+      return thisFile === lastFile ? read : null;
+    },
+    dropFile: () => lastFile++,
+    readTree(text) {
+      if (parsed.text !== text) {
+        parsed = { text, tree: null };
+        try {
+          parsed.tree = parseRepertoire(text);
+        } catch (error) {
+          console.error(error);
+        }
+      }
+      return parsed.tree;
+    },
+  };
+}
+
 // The Add dialog. Calls done() once the opening is saved. Returns what a file chosen across a
 // restart needs: load(file), and showError(message) for one that the activity didn't hand over.
+// While it is open, what it has is kept in the library's history entry, which survives Android
+// restarting the app, and it opens with that again (renderLibrary).
 function showAddDialog(done) {
-  // A file from the cloud can take a while to read, and meanwhile the user may choose another or
-  // write the PGN themselves: only the last of these is shown. Until the last file chosen is read,
-  // the dialog says so and can't add.
-  let lastLoad = 0;
+  const draft = pageState().addDraft;
+  const reader = pgnReader();
+  // Until the last file chosen is read, the dialog says so and can't add.
   const reading = h('p.muted', { hidden: true }, 'Reading the file…');
   const addButton = h('button.primary', {}, 'Add');
   const showReading = on => {
     reading.hidden = !on;
     addButton.disabled = on; // a form whose default button is disabled isn't submitted
   };
-  const name = nameField('');
-  const pgn = h('textarea', {
-    rows: 6,
-    placeholder: '…or paste PGN here',
-    oninput: () => {
-      lastLoad++; // drops a file still being read
-      showReading(false);
-      pgnChanged();
+  const name = nameField(draft?.name ?? '');
+  const pgn = h(
+    'textarea',
+    {
+      rows: 6,
+      placeholder: '…or paste PGN here',
+      oninput: () => {
+        reader.dropFile();
+        showReading(false);
+        pgnChanged();
+      },
     },
-  });
+    draft?.pgn,
+  );
   const warning = h('p.warning');
   const errorBox = h('p.error');
 
-  // The PGN is read once per text: the note on what it leaves out and the saving share the reading.
-  // The tree is null if the reader fails, which no PGN is known to make it do.
-  let parsed = { text: null, tree: null };
-  const readPgn = () => {
-    if (parsed.text !== pgn.value) {
-      parsed = { text: pgn.value, tree: null };
-      try {
-        parsed.tree = parseRepertoire(pgn.value);
-      } catch (error) {
-        console.error(error);
-      }
-    }
-    return parsed.tree;
-  };
   const showWarning = afterPause(() => {
-    const tree = pgn.value.trim() ? readPgn() : null;
+    const tree = pgn.value.trim() ? reader.readTree(pgn.value) : null;
     warning.textContent = tree ? leftOutDetails(tree) : '';
     if (pgn.value.trim() && !tree) showError(UNREADABLE_PGN);
   }, READ_DELAY_MS);
@@ -255,25 +298,24 @@ function showAddDialog(done) {
 
   // The file's name, without its extension, is the opening's name unless the user typed another:
   // nameFromFile is the name last taken from a file.
-  let nameFromFile = '';
+  let nameFromFile = draft?.nameFromFile ?? '';
   const showError = message => (errorBox.textContent = message);
   const load = async file => {
-    const thisLoad = ++lastLoad;
     showReading(true);
-    const { text, error } = await readPgnFile(file);
-    // Another file was chosen, PGN written or the dialog closed meanwhile.
-    if (thisLoad !== lastLoad) return;
+    const read = await reader.readFile(file);
+    if (!read) return; // another file was chosen, PGN written or the dialog closed meanwhile
     showReading(false);
-    if (error) {
-      showError(error);
+    if (read.error) {
+      showError(read.error);
       return;
     }
-    pgn.value = text;
+    pgn.value = read.text;
     if (!name.value.trim() || name.value === nameFromFile) {
       name.value = nameFromFile = file.name.replace(/\.[^.]*$/, '');
       checkName(name);
     }
     pgnChanged();
+    keepDraft();
   };
   const fileInput = h('input', {
     type: 'file',
@@ -288,7 +330,12 @@ function showAddDialog(done) {
     h(
       'label.choice',
       {},
-      h('input', { type: 'radio', name: 'colour', value: colour, checked: colour === 'white' }),
+      h('input', {
+        type: 'radio',
+        name: 'colour',
+        value: colour,
+        checked: colour === (draft?.colour ?? 'white'),
+      }),
       h('span', {}, COLOUR_NAMES[colour]),
     );
 
@@ -320,16 +367,32 @@ function showAddDialog(done) {
       addButton,
     ),
   );
-  dialog.addEventListener('close', () => {
-    lastLoad++; // a file still being read is dropped
-    showWarning.cancel();
-  });
-
   const form = dialog.querySelector('form');
+  const thisDialog = { load, showError };
+  // Text too long to keep across a restart keeps nothing (MAX_KEPT_TEXT). What the dialog has is
+  // kept once changes pause (KEEP_DELAY_MS), and at once for a file: Chromium ignores a page's
+  // changes to its history past 200 in 10 seconds, as a key held down would make. Once the library
+  // is left, which takes the dialog with it, the history entry is another page's, and nothing is.
+  const keepDraft = () => {
+    if (addDialog !== thisDialog) return;
+    const kept = { pgn: pgn.value, name: name.value, nameFromFile };
+    kept.colour = new FormData(form).get('colour');
+    const fits = pgn.value.length + name.value.length <= MAX_KEPT_TEXT;
+    savePageState({ addDraft: fits ? kept : undefined });
+  };
+  const keepDraftSoon = afterPause(keepDraft, KEEP_DELAY_MS);
+  form.addEventListener('input', keepDraftSoon);
+  dialog.addEventListener('close', () => {
+    reader.dropFile(); // a file still being read
+    showWarning.cancel();
+    addDialog = null; // and a change still waiting to be kept is dropped (keepDraft)
+    savePageState({ addDraft: undefined });
+  });
+  if (draft?.pgn.trim()) showWarning();
   // The dialog closes once the opening is saved, and not otherwise: its PGN stays to change.
   form.addEventListener('submit', event => {
     event.preventDefault();
-    const tree = readPgn();
+    const tree = reader.readTree(pgn.value);
     if (!tree) return showError(UNREADABLE_PGN);
     if (!tree.children.length) {
       return showError(
@@ -342,12 +405,15 @@ function showAddDialog(done) {
       ...summarize(tree),
     };
     const message = 'There is not enough storage space left for this PGN.';
-    if (trySaving(() => store.addOpening(entry, pgn.value), errorBox, message)) {
+    let id;
+    if (trySaving(() => (id = store.addOpening(entry, pgn.value)), errorBox, message)) {
+      session.keepTree(id, tree);
       dialog.close();
       done();
     }
   });
-  return { load, showError };
+  addDialog = thisDialog;
+  return thisDialog;
 }
 
 function showRenameDialog(opening, done) {

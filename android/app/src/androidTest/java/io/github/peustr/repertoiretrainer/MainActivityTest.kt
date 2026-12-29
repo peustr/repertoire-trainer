@@ -161,17 +161,92 @@ class MainActivityTest {
     }
 
     @Test
-    fun goingOutOfSightWithALargePgnInTheAddDialogKeepsTheApp() {
-        evaluate("document.querySelector('footer button').click()") // Add opening
-        // About 1 MB, as a large repertoire's export: more than Android takes of an app's state.
-        evaluate("document.querySelector('dialog textarea').value = '1. e4 e5 * '.repeat(100000)")
-        // The text reaches the page's state a moment later.
-        waitUntil("the page's state to hold the text") { pageStateBytes() > 1_000_000 }
+    fun goingOutOfSightWithAPageStateTooLargeForAndroidKeepsTheApp() {
+        // Where 20,000 openings were left, which the page keeps in its history entry as it loads
+        // (session.js): about 1 MB, more than Android takes of an app's state.
+        evaluate(
+            "sessionStorage.setItem('remembered', JSON.stringify({ engine: false, at: " +
+                "Object.fromEntries(Array.from({ length: 20000 }, (_, i) => " +
+                "[(1735689600000 + i).toString(36), Array(20).fill(0)])) })); location.reload()"
+        )
+        waitUntil("the page's state to hold them") { pageStateBytes() > 1_000_000 }
 
         scenario.moveToState(Lifecycle.State.CREATED) // out of sight: Android saves the app's state
         scenario.moveToState(Lifecycle.State.RESUMED)
 
         waitFor("document.querySelector('#app.library')")
+    }
+
+    @Test
+    fun aRestartKeepsTheAddDialogAsItWas() {
+        evaluate("document.querySelector('footer button').click()") // Add opening
+        type("dialog textarea", "1. e4 {important} e5 2. Bc4 *")
+        type("dialog input[placeholder=Name]", "Practice")
+        evaluate("document.querySelector('dialog input[value=black]').click()")
+        SystemClock.sleep(1_000) // the dialog keeps what it has once changes pause (library.js)
+
+        scenario.recreate()
+
+        waitFor(
+            "document.querySelector('dialog[open] textarea')?.value === " +
+                "'1. e4 {important} e5 2. Bc4 *' && " +
+                "document.querySelector('dialog input[placeholder=Name]').value === 'Practice' " +
+                "&& document.querySelector('dialog input[value=black]').checked"
+        )
+    }
+
+    // The dialog opens with what it kept, and the browser doesn't put back its own copy of the
+    // fields over it (ui.js): here a name entered in the moment before Android stopped the app,
+    // which the dialog hadn't kept yet (library.js).
+    @Test
+    fun aRestartOpensTheAddDialogWithWhatItKept() {
+        evaluate("document.querySelector('footer button').click()") // Add opening
+        type("dialog textarea", "1. e4 c5 *")
+        SystemClock.sleep(1_000) // the dialog keeps what it has once changes pause (library.js)
+        evaluate("document.querySelector('dialog input[placeholder=Name]').value = 'Sicilian'")
+        SystemClock.sleep(1_000)
+
+        scenario.recreate()
+
+        val name = "document.querySelector('dialog[open] input[placeholder=Name]')"
+        waitFor(
+            "document.querySelector('dialog[open] textarea')?.value === '1. e4 c5 *' && " +
+                "$name.value === '' && $name.validationMessage === 'Enter a name.'"
+        )
+    }
+
+    // The longest PGN the Add dialog keeps across a restart (library.js), in the page's state,
+    // which Android keeps only up to MainActivity's limit. A character beyond Latin-1, such as "…",
+    // has the page keep the text at two bytes a character, its most. The state also holds where
+    // each opening shown was left, in each page's history entry: here 350 openings, 20 moves in,
+    // with the library, an opening and its drill in the history.
+    @Test
+    fun aRestartKeepsTheAddDialogWithTheLongestPgnItKeeps() {
+        evaluate(
+            "sessionStorage.setItem('remembered', JSON.stringify({ engine: false, at: " +
+                "Object.fromEntries(Array.from({ length: 350 }, (_, i) => " +
+                "[(1735689600000 + i).toString(36), Array(20).fill(0)])) }))"
+        )
+        openTestOpening()
+        pressBack()
+        waitFor("document.querySelector('#app.library')")
+        evaluate(TAP_FIRST_OPENING)
+        waitFor("document.querySelector('#app.opening')")
+        evaluate(
+            "[...document.querySelectorAll('button')].find(b => b.textContent === 'Train').click()"
+        )
+        waitFor("document.querySelector('#app.drill')")
+        pressBack()
+        waitFor("document.querySelector('#app.opening')")
+        pressBack()
+        waitFor("document.querySelector('#app.library')")
+        evaluate("document.querySelector('footer button').click()") // Add opening
+        type("dialog textarea", "1. e4 {…} e5 *      ", repeat = 500) // 10,000 characters
+        waitUntil("the page's state to hold the text") { pageStateBytes() > 90_000 }
+
+        scenario.recreate()
+
+        waitFor("document.querySelector('dialog[open] textarea')?.value.length === 10000")
     }
 
     @Test
@@ -381,10 +456,18 @@ class MainActivityTest {
             waitFor("document.querySelector('.board').clientWidth < innerWidth * 0.8")
             // The name has the header's first row; Stockfish's switch goes to the second.
             waitFor("document.querySelector('h1').clientWidth > innerWidth / 2")
-            // Each of Stockfish's lines fits its row.
+            // Each of Stockfish's lines fits its row, and keeps room for the space and "…" that end
+            // its later moves when cut short: a part of them reads as a full stop.
             waitFor(
                 "[...document.querySelectorAll('.engine-lines .line')]" +
                     ".every(line => line.scrollHeight <= line.clientHeight)"
+            )
+            waitFor(
+                "[...document.querySelectorAll('.pv-rest')].every(rest => {" +
+                    " const context = document.createElement('canvas').getContext('2d');" +
+                    " context.font = getComputedStyle(rest).font;" +
+                    " return parseFloat(getComputedStyle(rest).flexBasis) >=" +
+                    " context.measureText(' \\u2026').width })"
             )
             // The comment's box has room for more than three lines.
             val box = "document.querySelector('.comment')"
@@ -776,6 +859,14 @@ class MainActivityTest {
         scenario.onActivity { webView().evaluateJavascript(script) { result.add(it) } }
         return result.poll(1, TimeUnit.SECONDS)
     }
+
+    // Types text, `repeat` times over, into a field of the page, as the keyboard does: the field
+    // takes the text, then tells the page of it.
+    private fun type(selector: String, text: String, repeat: Int = 1) = evaluate(
+        "(field => { field.value = ${JSONObject.quote(text)}.repeat($repeat); " +
+            "field.dispatchEvent(new Event('input', { bubbles: true })) })" +
+            "(document.querySelector(${JSONObject.quote(selector)}))"
+    )
 
     // Waits until a condition, in JavaScript, holds on the page. One that throws, as it can on a
     // page still loading, doesn't hold yet: that isn't the page's error (close()).

@@ -1,17 +1,22 @@
 // What the app keeps while it runs, apart from what it saves in storage (store.js): the move tree
-// of the opening shown last, and `remembered`.
+// of the opening shown or added last, and `remembered`.
 import { lineTo, parseRepertoire } from './chess.js';
 import * as store from './store.js';
 import { pageState, savePageState } from './ui.js';
 
-// The opening shown last, and its move tree, which its opening and drill pages share. An opening's
-// PGN doesn't change while it is in the library, so its id tells whether the tree is the right one.
+// The opening shown or added last, and its move tree, which its opening and drill pages share. An
+// opening's PGN doesn't change while it is in the library, so its id tells whether the tree is the
+// right one.
 let loaded = { id: null, tree: null };
 
 export function tree(id) {
   if (loaded.id !== id) loaded = { id, tree: parseRepertoire(store.pgn(id)) };
   return loaded.tree;
 }
+
+// Takes the tree of an opening just added, which the Add dialog has read, in place of the one
+// shown last: the opening is likely to be opened next.
+export const keepTree = (id, tree) => (loaded = { id, tree });
 
 // `remembered`: whether Stockfish is on, which it stays from one opening to the next, and `at`,
 // where each opening was left, to reopen it there: by opening id, the child indices from the start

@@ -18,6 +18,10 @@ import {
 } from '../../web/js/chess.js';
 import { linesOf, movesOf, nextMoves, nodeAt, pgnOf } from './helpers/tree.js';
 import { AFTER_E4, START } from './helpers/positions.js';
+// Repertoires of two games each, in the forms Lichess, chess.com and ChessBase export them.
+import CHESSBASE_PGN from '../fixtures/chessbase.pgn?raw';
+import CHESS_COM_PGN from '../fixtures/chess-com.pgn?raw';
+import LICHESS_STUDY_PGN from '../fixtures/lichess-study.pgn?raw';
 
 // The JavaScript heap in use, once its garbage is collected (gc: see vitest.config.js).
 function heapUsed() {
@@ -376,41 +380,80 @@ describe('parseRepertoire', () => {
     expect(nextMoves(tree)).toEqual(['c4']);
   });
 
-  test('reads a game as chess.com exports it: full headers, a clock time after every move', () => {
-    const tree = parseRepertoire(
-      [
-        '[Event "Live Chess"]',
-        '[Site "Chess.com"]',
-        '[Date "2026.12.01"]',
-        '[White "white"]',
-        '[Black "black"]',
-        '[Result "1-0"]',
-        '[ECO "C50"]',
-        '[TimeControl "600"]',
-        '',
-        '1. e4 {[%clk 0:09:58.5]} 1... e5 {[%clk 0:09:57.1]} 2. Nf3 {[%clk 0:09:55]} 2... Nc6',
-        '{[%clk 0:09:54.2]} 3. Bc4 {[%clk 0:09:50]} 1-0',
-        '',
-      ].join('\n'),
-    );
+  // What a repertoire gives the drill and the opening page: its lines, the introduction of each,
+  // and the comments and symbols of some of its moves.
+  function expectRepertoire(pgn, { lines, introductions, moves }) {
+    const tree = parseRepertoire(pgn);
+    expect(linesOf(tree).map(movesOf)).toEqual(lines);
+    expect(linesOf(tree).map(lineIntroduction)).toEqual(introductions);
+    for (const [path, { comment = '', glyphs = [] }] of Object.entries(moves)) {
+      expect(nodeAt(tree, path)).toMatchObject({ comment, glyphs });
+    }
+    expect(summarize(tree)).toMatchObject({ illegalMoveCount: 0, skippedGameCount: 0 });
+  }
 
-    expect(linesOf(tree).map(movesOf)).toEqual(['e4 e5 Nf3 Nc6 Bc4']);
-    expect(linesOf(tree)[0].map(node => node.comment)).toEqual(['', '', '', '', '']);
+  const GIUOCO = 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3';
+  const TWO_KNIGHTS = 'e4 e5 Nf3 Nc6 Bc4 Nf6';
+
+  test('reads a study as Lichess exports it: chapters, commands in comments, glyphs', () => {
+    expectRepertoire(LICHESS_STUDY_PGN, {
+      lines: [
+        `${GIUOCO} Nf6 d4 exd4 e5 d5 Bb5 Ne4 cxd4 Bb6`,
+        `${GIUOCO} d6 d4 exd4 cxd4 Bb6`,
+        `${TWO_KNIGHTS} d3 Be7 O-O O-O Re1 d6 a4`,
+        `${TWO_KNIGHTS} d3 Bc5 c3 d6 O-O O-O`,
+      ],
+      introductions: [
+        'White builds a big centre with c3 and d4.',
+        'White builds a big centre with c3 and d4.',
+        'The quiet way.',
+        'The quiet way.',
+      ],
+      moves: {
+        'e4 e5 Nf3 Nc6 Bc4 Bc5': {}, // its comment is only an arrow command
+        [`${GIUOCO} Nf6 d4 exd4 e5`]: { comment: 'The sharpest try.', glyphs: ['!'] },
+        [`${GIUOCO} Nf6 d4 exd4 e5 d5`]: { glyphs: ['!?'] },
+        [`${GIUOCO} d6 d4 exd4 cxd4 Bb6`]: { comment: 'Black keeps the bishop.' },
+        [`${TWO_KNIGHTS} d3`]: { glyphs: ['⩲'] },
+      },
+    });
+  });
+
+  test('reads games as chess.com exports them: full headers, a clock time after every move', () => {
+    expectRepertoire(CHESS_COM_PGN, {
+      lines: [
+        `${GIUOCO} Nf6 d4 exd4`,
+        `${TWO_KNIGHTS} Ng5 d5 exd5 Na5 Bb5+ c6`,
+        `${TWO_KNIGHTS} Ng5 d5 exd5 Nxd5 Nxf7 Kxf7 Qf3+`,
+      ],
+      introductions: ['', '', ''],
+      moves: {
+        [GIUOCO]: {}, // its clock time is broken over two lines
+        [`${GIUOCO} Nf6 d4 exd4`]: {},
+        [`${TWO_KNIGHTS} Ng5`]: { comment: 'The Fried Liver try.' },
+        [`${TWO_KNIGHTS} Ng5 d5 exd5 Nxd5`]: { glyphs: ['?'] },
+      },
+    });
   });
 
   test('reads games as ChessBase exports them: CRLF, no space after move numbers', () => {
-    // Two games, each wrapping the same comment at another place.
-    const game = (white, comment, reply) =>
-      `[Event "Repertoire"]\r\n[White "${white}"]\r\n[Result "*"]\r\n\r\n` +
-      `1.e4 e5 2.Nf3 Nc6 3.Bc4 {${comment}} 3...${reply} *\r\n`;
-    const tree = parseRepertoire(
-      game('Giuoco Piano', 'The bishop\r\naims at f7.', 'Bc5') +
-        '\r\n' +
-        game('Two Knights', 'The bishop aims\r\nat f7.', 'Nf6'),
-    );
-
-    expect(linesOf(tree).map(movesOf)).toEqual(['e4 e5 Nf3 Nc6 Bc4 Bc5', 'e4 e5 Nf3 Nc6 Bc4 Nf6']);
-    expect(nodeAt(tree, 'e4 e5 Nf3 Nc6 Bc4').comment).toBe('The bishop aims at f7.');
+    expect(CHESSBASE_PGN).toContain('\r\n');
+    expectRepertoire(CHESSBASE_PGN, {
+      lines: [
+        `${GIUOCO} Nf6 d4 exd4 e5 d5 Bb5 Ne4 cxd4 Bb6`,
+        `${GIUOCO} d6 d4 exd4 cxd4 Bb6`,
+        `${TWO_KNIGHTS} d3 Be7 O-O O-O Re1 d6 a4`,
+      ],
+      introductions: ['White aims for d4.', 'White aims for d4.', ''],
+      moves: {
+        // The games wrap their shared comment at different places.
+        'e4 e5 Nf3 Nc6 Bc4': { comment: 'The bishop aims at f7.' },
+        [`${GIUOCO} d6`]: { comment: 'Also good is' },
+        [`${GIUOCO} Nf6 d4 exd4 e5`]: { glyphs: ['!'] },
+        [`${GIUOCO} Nf6 d4 exd4 e5 d5`]: { glyphs: ['!?'] },
+        [`${GIUOCO} Nf6 d4 exd4 e5 d5 Bb5 Ne4 cxd4 Bb6`]: { glyphs: ['⩲'] },
+      },
+    });
   });
 
   test('finds no moves, and reports nothing, in text that is not PGN', () => {

@@ -35,7 +35,8 @@ tests/unit/                      unit tests of web/js's modules, and their helpe
 tests/integration/               integration tests, one per workflow, and their helpers
 tests/shared/board.js            reads the board's pieces and arrows, for both kinds of test
 tests/shared/page.js             hides or shows the page, counts its frames, for both kinds of test
-tests/fixtures/                  a PGN file to import
+tests/fixtures/                  PGN files: one to import, and repertoires in the forms Lichess,
+                                 chess.com and ChessBase export
 vitest.config.js                 runs the unit tests
 playwright.config.js             runs the integration tests
 .github/workflows/apk.yml        CI: checks, tests, builds and releases the APK
@@ -54,8 +55,10 @@ Workers and WebAssembly don't load from `file://`. It also:
   how far Android's back gesture reaches in from each side, which the board keeps clear of: a piece
   dragged sideways from the a- or h-file would otherwise go back (`style.css`);
 - saves the WebView's history when Android restarts the app, so the page comes back where it was;
-  but not a history of more than 100 KB, as a long PGN in the Add dialog makes, which Android
-  would end the app for: the page then starts again on the library;
+  but not a history of more than 100 KB, which Android would end the app for: the page then starts
+  again on the library. The history holds where each opening shown was left, in each page's entry
+  (`session.js`), and what the Add dialog holds, up to 10,000 characters (`library.js`): it comes to
+  100 KB only with hundreds of openings shown;
 - reads a file picked across a restart, or after the page's process ended, off the main thread,
   and hands it to the page; of a file larger than the page takes (5 MB, `library.js`), it reads
   one byte more than that and tells the page only that the file is too large;
@@ -78,8 +81,9 @@ object that the activity adds:
 - `appOpenFile(file)`: the activity calls it with a file picked while Android restarted the app
   or ended the page's process, and keeps the file until it returns `true`, or until the page opens
   the picker again. `file` is `{ name, base64 }`, its bytes in base64, or `{ name, error }`, where
-  `error` is `'tooLarge'` or `'unreadable'`. It opens the library, if another page shows, and the
-  Add dialog with the file, in place of any dialog open, which says so for an error.
+  `error` is `'tooLarge'` or `'unreadable'`. It opens the library, if another page shows, and puts
+  the file into the Add dialog: the one open, such as one restored with the page, or a new one in
+  place of any other dialog. For an error, the dialog says so.
 - `appGestureZones(left, right)`: the activity calls it when how far the back gesture reaches in
   from each side changes, in CSS pixels.
 - `android.gestureZones()`: the page asks the activity that as it starts (`app.js`), as the
@@ -92,16 +96,18 @@ The web app is plain HTML, CSS and ES modules, with no build step. `index.html` 
 names (`chessground`, `chessops/…`) to `web/vendor/` with an import map.
 
 `app.js` shows a page for the address: `#/` is the library, `#/opening/<id>` an opening and
-`#/drill/<id>` its drill (`pageAddress()` and `addressedPage()` in `ui.js` write and read them).
-Any other address is replaced with the library's. Each page renders into `#app` and returns a
-function that frees what it holds (the board's listeners, Stockfish, timers); the router calls it
-before the next page. A page keeps its progress (a drill's line, the board's flip) in its history
-entry with `savePageState()`, and the router copies into every page's entry what the app remembers
-between visits (`session.js`: Stockfish on or off, the move each opening was left at), so that both
-come back after Android restarts the app. `session.js` also keeps it in the session's storage,
-which a page loaded anew while the app runs reads: Back from a page that Android restored loads the
-page before it anew. It holds the move tree of the opening shown last too, which its opening and
-drill pages share, and forgets both for an opening that is deleted.
+`#/drill/<id>` its drill (`pageAddress()` and `addressedPage()` in `ui.js` write and read them). Any
+other address is replaced with the library's. Each page renders into `#app` and returns a function
+that frees what it holds (the board's listeners, Stockfish, timers); the router calls it before the
+next page. A page keeps its progress (a drill's line and whether a wrong move was played in it, the
+board's flip, what the Add dialog holds if its PGN and name come to at most 10,000 characters) in
+its history entry with `savePageState()`, and the router copies into every page's entry what the app
+remembers between visits (`session.js`: Stockfish on or off, the move each opening was left at), so
+that both come back after Android restarts the app. `session.js` also keeps it in the session's
+storage, which a page loaded anew while the app runs reads: Back from a page that Android restored
+loads the page before it anew. It holds the move tree of the opening shown or added last too, which
+its opening and drill pages share (an opening added keeps the tree the Add dialog read), and forgets
+both for an opening that is deleted.
 
 `chess.js` reads a PGN in English notation, as Lichess, chess.com and ChessBase export it, with
 chessops, and merges all its games into one move tree; the comment above `newNode()` describes a
@@ -109,6 +115,15 @@ node. A line is a path from the start to a leaf. Illegal moves, and games that s
 position, are left out and reported. Comments keep their text, without commands such as Lichess's
 arrows and clock times, each comment on a line of its own, and the move list shows the
 annotation symbols of Lichess's study editor.
+
+It takes games as those three export them: a game starts with its headers or after a blank line, its
+moves have no blank line among them, and its comments are in braces. Other PGNs can read
+differently: games with only a result between them run on as one game, a blank line among a game's
+moves ends the game there and starts another from the starting position with the moves after it, and
+a comment after a semicolon is left out. Text that chessops doesn't read as a move at all, such as
+`Nf9`, is dropped without being reported, and the moves after it are read as the other side's: the
+first of them that can't be played ends the line and is reported as illegal (`1. e4 e5 2. Nf9 Nc6`
+reports `2. Nc6`).
 
 The board promotes a pawn to a queen. A promotion played between the same squares as an
 under-promotion in the PGN plays that under-promotion, on the opening page and in the drill

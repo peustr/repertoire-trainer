@@ -62,9 +62,12 @@ addEventListener('hashchange', () => {
   shownAnew = true;
 });
 
-// Shows a modal dialog around a form; a button's value becomes the dialog's returnValue.
+// Shows a modal dialog around a form; a button's value becomes the dialog's returnValue. The
+// browser doesn't keep or restore what its fields hold (autocomplete): the Add dialog keeps that
+// itself (library.js), and the browser's copy, which it puts back without an input event, could
+// be another.
 export function openDialog(...children) {
-  const dialog = h('dialog', {}, h('form', { method: 'dialog' }, ...children));
+  const dialog = h('dialog', {}, h('form', { method: 'dialog', autocomplete: 'off' }, ...children));
   dialog.addEventListener('close', () => {
     dialog.remove();
     shownAnew = true;
@@ -173,7 +176,7 @@ export function makeBoard(el, orientation, onMove) {
   const cg = Chessground(el, {
     orientation,
     animation: { duration: MOVE_ANIMATION_MS },
-    movable: { free: false, showDests: true, events: { after: onMove } },
+    movable: { free: false, showDests: true },
     premovable: { enabled: false },
     // The user can't draw; the app's arrow (see show) is flame, as the other highlights are.
     drawable: {
@@ -195,6 +198,7 @@ export function makeBoard(el, orientation, onMove) {
   // the piece under a finger that has gone.
   el.addEventListener('touchcancel', () => cg.cancelMove());
   let shownFen = null;
+  let destroyed = false;
   return {
     // Puts a tree node's position on the board. If `movable`, the side to move can play; `arrow`
     // is a [from, to] move to draw. A new position lets go of a piece selected by a tap, which
@@ -203,6 +207,11 @@ export function makeBoard(el, orientation, onMove) {
       const pos = position(node.fen);
       if (node.fen !== shownFen) cg.selectSquare(null);
       shownFen = node.fen;
+      // Chessground tells of a move a millisecond after it, when the page may have shown another
+      // position or been left: the move is passed on only if neither happened.
+      const after = (from, to) => {
+        if (!destroyed && shownFen === node.fen) onMove(from, to);
+      };
       cg.set({
         fen: node.fen,
         turnColor: pos.turn,
@@ -211,6 +220,7 @@ export function makeBoard(el, orientation, onMove) {
         movable: {
           color: movable ? pos.turn : undefined,
           dests: movable ? moveDestinations(pos) : new Map(),
+          events: { after },
         },
       });
       cg.setAutoShapes(arrow ? [{ orig: arrow[0], dest: arrow[1], brush: 'flame' }] : []);
@@ -238,6 +248,7 @@ export function makeBoard(el, orientation, onMove) {
     // Removes the listeners chessground puts on the document and window. A drag still going on is
     // ended first, as chessground's destroy() leaves it drawing the piece at every frame.
     destroy() {
+      destroyed = true;
       cg.cancelMove();
       cg.destroy();
     },

@@ -2,3 +2,5 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.jar binary
+# ChessBase writes CRLF line endings: the test PGN in its form keeps them.
+tests/fixtures/chessbase.pgn text eol=crlf

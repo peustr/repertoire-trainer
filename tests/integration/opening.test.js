@@ -129,9 +129,9 @@ test('analyses the positions with Stockfish', async ({ page }) => {
   await openItalian(page);
 
   await stockfishSwitch(page).click();
-  await expect(page.locator('.eval')).toBeVisible();
   await expect.poll(() => page.workers().length).toBe(1); // Playwright lists it a moment later
   await expect(engineLines(page)).toHaveCount(3, SEARCH_TIME);
+  await expect(page.locator('.eval')).toBeVisible(); // showing the score, which came with them
   for (const line of await engineLines(page).all()) {
     await expect(line.locator('.score')).toHaveText(/^([+-]?\d+\.\d|#-?\d+)$/);
     await expect(line.locator('.pv')).toHaveText(/^1\. \S+/);

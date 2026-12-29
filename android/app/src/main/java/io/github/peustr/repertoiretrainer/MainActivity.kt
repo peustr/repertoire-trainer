@@ -324,7 +324,11 @@ class MainActivity : ComponentActivity() {
 
         // Android ends an app whose saved state is too large to send to the system, as one of
         // 800 KB was on the emulator. The page's state is a few KB, but the library's history entry
-        // also keeps a PGN typed or loaded into the Add dialog, at two bytes a character.
+        // also keeps what the Add dialog holds, to open it again, if its PGN and name are short
+        // enough (library.js): with the longest PGN, and a character in it beyond Latin-1, which
+        // has the page keep it at two bytes a character, 21 KB on the emulator. Each page's entry
+        // also holds where each opening shown was left (session.js): with the library, an opening
+        // and its drill in the history, the rest is room for some 370 openings left 20 moves in.
         private const val MAX_PAGE_STATE_BYTES = 100 * 1024
 
         // The size of a Bundle as Android sends it.

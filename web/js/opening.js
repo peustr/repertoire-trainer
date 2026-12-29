@@ -52,8 +52,7 @@ export function renderOpening(root, opening, tree) {
   const moveList = h('div.moves');
   const moveListBox = h('div.scroll', {}, moveList);
 
-  // Each tree node's button in the move list, to mark the one on the board.
-  const moveButtons = new Map();
+  // A move's button, its number shown on a White move or as withNumber says.
   const moveButton = (node, withNumber, onclick) =>
     h(
       movedBy(node) === opening.colour ? 'button.move.mine' : 'button.move',
@@ -62,50 +61,13 @@ export function renderOpening(root, opening, tree) {
       node.san,
       node.glyphs.length > 0 && h('span.glyphs', {}, node.glyphs.join('')),
     );
-  const treeMoveButton = (node, withNumber) => {
-    const button = moveButton(node, withNumber, () => {
+  // Each tree node's button in the move list, to mark the one on the board.
+  const moveButtons = buildMoveList(tree, moveList, (node, withNumber) =>
+    moveButton(node, withNumber, () => {
       line.show(node);
       update();
-    });
-    moveButtons.set(node, button);
-    return button;
-  };
-  // The move list: the main line, each variation after the move it replaces, in a box of its own
-  // (NESTED_VARIATIONS). A Black move shows its number when it starts a variation or comes right
-  // after one. It keeps a list of what is still to add, the next last, rather than calling itself
-  // for each variation, so that variations nested any deep have room. An entry adds the moves
-  // after `node` along its main line, or a `variation` and the moves after it, into `box`; or
-  // `text` to it.
-  const toAdd = [{ node: tree, box: moveList, depth: 0 }];
-  while (toAdd.length) {
-    const { node, variation, text, box, depth, withNumber } = toAdd.pop();
-    if (text) {
-      box.append(text);
-    } else if (variation) {
-      const nested = depth < NESTED_VARIATIONS;
-      const variationBox = nested ? box.appendChild(h('span.variation')) : box;
-      if (!nested) {
-        box.append('(');
-        toAdd.push({ text: ')', box });
-      }
-      variationBox.append(treeMoveButton(variation, true));
-      toAdd.push({ node: variation, box: variationBox, depth: depth + 1 });
-    } else {
-      let last = node;
-      let numbered = withNumber;
-      while (last.children.length) {
-        const [main, ...variations] = last.children;
-        box.append(treeMoveButton(main, numbered));
-        if (variations.length) {
-          toAdd.push({ node: main, box, depth, withNumber: true });
-          for (const v of variations.reverse()) toAdd.push({ variation: v, box, depth });
-          break;
-        }
-        numbered = false;
-        last = main;
-      }
-    }
-  }
+    }),
+  );
 
   root.append(
     pageHeader(
@@ -245,29 +207,67 @@ export function renderOpening(root, opening, tree) {
     const pos = position(node.fen);
     const end = gameEnd(pos);
     engineLines.replaceChildren(h('p.muted', {}, end || 'Analysing…'));
+    // The bar shows no score until the position has one, rather than the last position's; then it
+    // shows it at once (showScore). A game's end, or a score Stockfish found before
+    // (engine.analyse), gives one straight away.
+    evalBar.classList.add('unscored');
     if (end) {
       engine.stop();
-      evalFill.style.width = end === 'Stalemate' ? '50%' : pos.turn === 'white' ? '0%' : '100%';
+      showScore(end === 'Stalemate' ? 50 : pos.turn === 'white' ? 0 : 100);
       return;
     }
     engine.analyse(node.fen, found => {
       if (!found) {
         engineLines.replaceChildren(h('p.muted', {}, 'Stockfish could not start.'));
-        evalBar.hidden = true; // rather than show the last position's score
+        evalBar.hidden = true; // rather than a score of the search that failed
         return;
       }
-      evalFill.style.width = whiteShare(found[0]) + '%';
-      const rows = found.map(engineLine =>
-        h(
+      showScore(whiteShare(found[0]));
+      const rows = found.map(engineLine => {
+        // The line's first move keeps its room in a narrow row (style.css, .pv).
+        const pv = sanLine(node.fen, engineLine.pv.slice(0, SHOWN_PV_MOVES));
+        const [number, first = '', ...rest] = pv.split(' ');
+        const later = []; // the later moves, each with its number (style.css, .pv-rest)
+        for (const part of rest) {
+          if (later.at(-1)?.endsWith('.')) later[later.length - 1] += ` ${part}`;
+          else later.push(part);
+        }
+        return h(
           'div.line',
           {},
           h('span.score', {}, score(engineLine)),
-          h('span.pv', {}, sanLine(node.fen, engineLine.pv.slice(0, SHOWN_PV_MOVES))),
+          h(
+            'span.pv',
+            {},
+            h('span.pv-number', {}, `${number} `),
+            h(
+              'span.pv-moves',
+              {},
+              h('span.pv-first', {}, first),
+              h(
+                'span.pv-rest',
+                {},
+                later.length > 0 && ' ',
+                // each with the space after it but the last (style.css, .pv-rest > span)
+                ...later.map((move, i) => h('span', {}, i < later.length - 1 ? `${move} ` : move)),
+              ),
+            ),
+          ),
           h('span.depth', {}, 'd' + engineLine.depth),
-        ),
-      );
+        );
+      });
       engineLines.replaceChildren(...rows);
     });
+  }
+
+  // Fills the eval bar to White's share of the score, in percent. A position's first score shows at
+  // once, without sliding from the last position's: the fill is laid out at its width before the
+  // slide comes back with the score (style.css).
+  function showScore(share) {
+    evalFill.style.width = share + '%';
+    if (!evalBar.classList.contains('unscored')) return;
+    evalFill.getBoundingClientRect();
+    evalBar.classList.remove('unscored');
   }
 
   // Saving changed settings ends the running engine, so the next analysis starts one with the new
@@ -320,6 +320,56 @@ export function renderOpening(root, opening, tree) {
     resizes.disconnect();
     document.fonts.removeEventListener('loadingdone', keepMovesInView);
   };
+}
+
+// Fills `list` with the moves of the tree, each made by moveButton(node, withNumber): the main
+// line, each variation after the move it replaces, in a box of its own (NESTED_VARIATIONS). A
+// Black move shows its number when it starts a variation or comes right after one. Returns each
+// node's button.
+//
+// It keeps a list of what is still to add, the next last, rather than calling itself for each
+// variation, so that variations nested any deep have room. An entry adds the moves after `node`
+// along its main line, or a `variation` and the moves after it, into `box`; or `text` to it. At a
+// move with variations, the main line stops: what comes after it is listed first, so that it is
+// added last, then the variations, the last first, so that the first is added next.
+function buildMoveList(tree, list, moveButton) {
+  const buttons = new Map();
+  const button = (node, withNumber) => {
+    const made = moveButton(node, withNumber);
+    buttons.set(node, made);
+    return made;
+  };
+  const toAdd = [{ node: tree, box: list, depth: 0 }];
+  while (toAdd.length) {
+    const { node, variation, text, box, depth, withNumber } = toAdd.pop();
+    if (text) {
+      box.append(text);
+    } else if (variation) {
+      const nested = depth < NESTED_VARIATIONS;
+      const variationBox = nested ? box.appendChild(h('span.variation')) : box;
+      if (!nested) {
+        box.append('(');
+        toAdd.push({ text: ')', box });
+      }
+      variationBox.append(button(variation, true));
+      toAdd.push({ node: variation, box: variationBox, depth: depth + 1 });
+    } else {
+      let last = node;
+      let numbered = withNumber;
+      while (last.children.length) {
+        const [main, ...variations] = last.children;
+        box.append(button(main, numbered));
+        if (variations.length) {
+          toAdd.push({ node: main, box, depth, withNumber: true });
+          for (const v of variations.reverse()) toAdd.push({ variation: v, box, depth });
+          break;
+        }
+        numbered = false;
+        last = main;
+      }
+    }
+  }
+  return buttons;
 }
 
 // Scrolls a box (and nothing around it) to show one of its children, centring it if it was out

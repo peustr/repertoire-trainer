@@ -8,7 +8,9 @@ import { openPage } from '../../web/js/ui.js';
 import { playMove } from './helpers/board.js';
 import { nextFrame } from './helpers/frame.js';
 import { countResizes, watchListeners } from './helpers/listeners.js';
-import { button, openingOf, secondTap, showPage, tap } from './helpers/pages.js';
+import { freshCopy } from './helpers/modules.js';
+import { failWrites } from './helpers/storage.js';
+import { button, openingOf, secondTap, setWindowSize, showPage, tap } from './helpers/pages.js';
 import { fakeStockfish } from './helpers/stockfish.js';
 
 const app = document.createElement('main');
@@ -28,6 +30,21 @@ function go(hash) {
 function addItalian() {
   store.addOpening({ name: 'Italian', colour: 'white', ...SUMMARY }, ITALIAN_PGN);
   return store.openings().at(-1).id;
+}
+
+// Adds an opening in the library's Add dialog, as the user does, returning its id.
+async function addInDialog(name, pgn) {
+  await button('Add opening').click();
+  await page.getByPlaceholder('…or paste PGN here').fill(pgn);
+  await page.getByRole('textbox', { name: 'Name' }).fill(name);
+  await button('Add').click();
+  return store.openings().at(-1).id;
+}
+
+// The times an opening's PGN is read from storage, from now on.
+function countPgnReads() {
+  const getItem = vi.spyOn(Storage.prototype, 'getItem');
+  return () => getItem.mock.calls.filter(([key]) => key.startsWith('pgn:')).length;
 }
 
 const heading = () => app.querySelector('h1').textContent;
@@ -98,8 +115,7 @@ test('lays the app out in Inter, from the vendored font file', async () => {
 test("reads an opening's PGN once for its opening and drill pages", () => {
   const first = addItalian();
   const second = addItalian();
-  const getItem = vi.spyOn(Storage.prototype, 'getItem');
-  const pgnReads = () => getItem.mock.calls.filter(([key]) => key.startsWith('pgn:')).length;
+  const pgnReads = countPgnReads();
 
   go(`#/opening/${first}`);
   go(`#/drill/${first}`);
@@ -108,6 +124,49 @@ test("reads an opening's PGN once for its opening and drill pages", () => {
 
   go(`#/opening/${second}`);
   expect(pgnReads()).toBe(2);
+});
+
+// The Add dialog reads the PGN as it adds the opening.
+test('shows an opening just added, and its drill, without reading its PGN again', async () => {
+  go('#/');
+  const id = await addInDialog('Italian', ITALIAN_PGN);
+  const pgnReads = countPgnReads();
+
+  go(`#/opening/${id}`);
+  go(`#/drill/${id}`);
+
+  expect(heading()).toBe('Line 1 of 2');
+  expect(pgnReads()).toBe(0);
+});
+
+test('reads an opening shown before anew once another is added', async () => {
+  const italian = addItalian();
+  go(`#/opening/${italian}`);
+  go('#/');
+  const gambit = await addInDialog('Queen’s Gambit', '1. d4 d5 2. c4 *');
+  const pgnReads = countPgnReads();
+
+  go(`#/opening/${gambit}`);
+  expect(pgnReads()).toBe(0);
+  go(`#/opening/${italian}`);
+
+  expect(app.querySelector('.moves').textContent).toBe('1.e4e52.Nf3Nc63.Bc43.Bb5');
+  expect(pgnReads()).toBe(1);
+});
+
+test('keeps the move tree it has when adding an opening fails', async () => {
+  const italian = addItalian();
+  go(`#/opening/${italian}`);
+  go('#/');
+  failWrites('pgn:', new DOMException('The quota has been exceeded.', 'QuotaExceededError'));
+  await addInDialog('Queen’s Gambit', '1. d4 d5 2. c4 *');
+  await button('Cancel').click();
+  const pgnReads = countPgnReads();
+
+  go(`#/opening/${italian}`);
+
+  expect(store.openings()).toHaveLength(1);
+  expect(pgnReads()).toBe(0);
 });
 
 test('removes the listeners a page added, and ends Stockfish, when the page is left', async () => {
@@ -135,6 +194,21 @@ test('removes the listeners a page added, and ends Stockfish, when the page is l
   expect(listenersOn()).toEqual([]);
   expect(resizes.notified).toBe(0);
   expect(stockfish.worker.terminated).toBe(true);
+});
+
+// In a window too short for a page, which then scrolls, as in split screen.
+test('shows a new page from its top, wherever the last one was scrolled to', async () => {
+  const id = addItalian();
+  await setWindowSize(320, 309);
+  go(`#/opening/${id}`);
+  await nextFrame();
+  app.scrollTop = app.scrollHeight;
+  expect(app.scrollTop).toBeGreaterThan(0);
+
+  go(`#/drill/${id}`);
+  await nextFrame();
+
+  expect(app.scrollTop).toBe(0);
 });
 
 // The second tap lands on the page the first one opened, there on the controls under the card.
@@ -173,9 +247,43 @@ test('closes a dialog the page left open when the address changes', async () => 
   await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
 });
 
+// After Android restarts the app, the page loads anew in the history entry it was in, as it was.
+test('opens the Add dialog again as it was, on a page loaded anew by a restart', async () => {
+  await button('Add opening').click();
+  await page.getByPlaceholder('…or paste PGN here').fill(ITALIAN_PGN);
+  await new Promise(resolve => setTimeout(resolve, 200)); // the dialog keeps what it has
+  const entry = history.state;
+  await button('Cancel').click(); // which the modules of a page loaded anew don't know of
+
+  history.replaceState(entry, '');
+  await freshCopy('app.js');
+
+  await expect.element(page.getByPlaceholder('…or paste PGN here')).toHaveValue(ITALIAN_PGN);
+});
+
+// A desktop browser's Back and Forward, or an address typed, leave the library with the Add dialog
+// open, which closes it (route()), and can come back to the library's history entry.
+test('leaves closed and empty an Add dialog that was open when the library was left', async () => {
+  const id = addItalian();
+  await button('Add opening').click();
+  await page.getByPlaceholder('…or paste PGN here').fill(ITALIAN_PGN);
+  await new Promise(resolve => setTimeout(resolve, 200)); // the dialog keeps what it has
+
+  history.pushState(null, '', `#/opening/${id}`);
+  dispatchEvent(new HashChangeEvent('hashchange'));
+  await nextFrame(); // the dialog's close event
+  history.back();
+
+  await expect.poll(shownPage).toBe('library');
+  expect(document.querySelector('dialog')).toBe(null);
+  await button('Add opening').click();
+  await expect.element(page.getByPlaceholder('…or paste PGN here')).toHaveValue('');
+});
+
 test('shows an opening added with the id of a deleted one, from its own start', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 28)); // ids are the time of adding
-  const id = addItalian();
+  go('#/');
+  const id = await addInDialog('Italian', ITALIAN_PGN);
   go(`#/opening/${id}`);
   await button('Next move').click(); // which the session remembers
   go('#/');

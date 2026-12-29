@@ -157,6 +157,13 @@ footer button,
   flex: 1;
 }
 
+/* With little padding, the opening page's four controls fit their row at Android's largest font
+   size in a window 280px wide, each at least 48px wide, as a finger needs. Where there is room,
+   they share it equally. */
+.controls button {
+  padding-inline: 4px;
+}
+
 button {
   display: inline-flex;
   align-items: center;
@@ -380,7 +387,10 @@ textarea {
   resize: vertical;
 }
 
-:focus-visible {
+/* The ring of the keyboard's focus. A colour's radio button doesn't show: the box around its name
+   takes it. */
+:focus-visible,
+.choice input:focus-visible + span {
   outline: 2px solid var(--flame);
   outline-offset: 2px;
 }
@@ -395,9 +405,11 @@ textarea {
   flex: 1;
 }
 
+/* Covers its box: without its own margins, which would move it 5px to the right and 3px down. */
 .choice input {
   position: absolute;
   inset: 0;
+  margin: 0;
   opacity: 0;
   cursor: pointer;
 }
@@ -621,6 +633,16 @@ cg-board square.check {
   background: var(--sand);
 }
 
+/* No score yet (opening.js, analyse): the bar keeps its room, showing nothing, and doesn't slide
+   to its first score. */
+.eval.unscored {
+  visibility: hidden;
+}
+
+.eval.unscored .eval-fill {
+  transition: none;
+}
+
 .eval-fill {
   width: 50%;
   height: 100%;
@@ -764,12 +786,54 @@ cg-board square.check {
   font-variant-numeric: tabular-nums;
 }
 
+/* A line's moves: its number, then its first move and the moves after it (.pv-moves). In a row too
+   narrow for them all, the later moves are cut short first. The number shows whole or not at all,
+   as a part of it reads as another number ("1…" for "10..."): the row's boxes wrap, and one that
+   doesn't fit beside the box before it goes to a second row, out of sight. They are laid out from
+   the right (row-reverse), the moves first (order), so that the number is the box that wraps while
+   it shows to the left of them. A first move too long for the row starts at the row's left
+   (flex-end, as the row is laid out from the right) and is cut at its end: its start tells the
+   move. The space after the number goes with it, so the first move then starts at the row's left
+   (white-space: pre keeps the spaces). */
 .pv {
+  display: flex;
   flex: 1;
-  min-width: 0;
+  flex-flow: row-reverse wrap;
+  justify-content: flex-end;
+  height: 1lh;
   overflow: hidden;
   color: var(--muted);
+}
+
+.pv span {
+  white-space: pre;
+}
+
+/* The moves take the room the number leaves; to fit beside it, they need only the first move's, as
+   the later moves count for none (width: 0) and take what is left over. Left less room than the
+   space and "…" that end them when cut short, about 1.8ch in Inter (flex-basis), they go to a
+   second row too: a part of them reads as a full stop or a move cut short. */
+.pv-moves {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  order: -1;
+}
+
+.pv-rest {
+  flex: 1 2ch;
+  width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Each later move, with its number and the space after it (the last has none), is one box
+   (opening.js), which the "…" hides whole rather than cut: a part of a number reads as another
+   ("12…" for "12. Bc2" as Black's 12th move). The "…" then comes after a space, either a shown
+   move's or the one in front of the later moves: without it, it reads as a move cut short
+   ("e5…"). */
+.pv-rest > span {
+  display: inline-block;
 }
 
 .depth {
